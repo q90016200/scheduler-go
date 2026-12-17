@@ -158,7 +158,7 @@ func checkTaskTarget(ctx context.Context, taskType, endpoint string) error {
 		err = ssrf.CheckTarget(ctx, host)
 	}
 	if err != nil {
-		return targetError{err}
+		return badInput{err}
 	}
 	return nil
 }
@@ -167,6 +167,11 @@ func (s *TaskService) CreateTask(input models.CreateTaskReq) (*models.Task, erro
 	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint); err != nil {
 		return nil, err
 	}
+	headers, err := models.RestoreHeaders(input.Headers, "")
+	if err != nil {
+		return nil, badInput{err}
+	}
+	input.Headers = headers
 	task := taskFromReq(xid.New().String(), input)
 	task.CreatedBy = input.UserId
 
@@ -197,6 +202,16 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq) (*models
 	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint); err != nil {
 		return nil, err
 	}
+	// 回應裡的 headers 值是遮罩過的；送回遮罩值 = 沿用舊值
+	var old models.Task
+	if err := s.db.Select("headers").First(&old, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+	headers, err := models.RestoreHeaders(input.Headers, old.Headers)
+	if err != nil {
+		return nil, badInput{err}
+	}
+	input.Headers = headers
 	task := taskFromReq(id, input)
 
 	// status 省略（空字串）時不更新該欄、沿用 DB 現值；否則 Select 會把 "" 寫進去，接著 SyncTask 取消排程

@@ -1,0 +1,62 @@
+package models
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+// HeaderMask API 回應裡 headers 的值一律換成這個（多半是 token）。
+// 修改任務時送回這個值 = 沿用 DB 裡的舊值；新建任務不能用
+const HeaderMask = "******"
+
+// MarshalJSON 所有輸出 Task 的地方（任務 API、執行紀錄 Preload 的 Task）都經過這裡，headers 的值不會離開伺服器
+func (t Task) MarshalJSON() ([]byte, error) {
+	type plain Task // 去掉方法，避免遞迴
+	p := plain(t)
+	p.Headers = MaskHeaders(t.Headers)
+	return json.Marshal(p)
+}
+
+// MaskHeaders 保留 key、值換成 HeaderMask；壞掉的 JSON 回 "{}"（寧可不顯示也不外洩）
+func MaskHeaders(headers string) string {
+	var m map[string]string
+	if json.Unmarshal([]byte(headers), &m) != nil {
+		return "{}"
+	}
+	for k := range m {
+		m[k] = HeaderMask
+	}
+	out, _ := json.Marshal(m)
+	return string(out)
+}
+
+// ErrMaskedHeader headers 裡有 HeaderMask 但沒有舊值可以沿用
+var ErrMaskedHeader = errors.New("masked header")
+
+// RestoreHeaders 把 input 裡值為 HeaderMask 的 header 換回 old 的值。old 為空（新建任務）或沒有這個 key 時回錯
+func RestoreHeaders(input, old string) (string, error) {
+	var in map[string]string
+	if input == "" || json.Unmarshal([]byte(input), &in) != nil {
+		return input, nil // 格式交給 validator / parseHeaders
+	}
+	var prev map[string]string
+	_ = json.Unmarshal([]byte(old), &prev)
+	changed := false
+	for k, v := range in {
+		if v != HeaderMask {
+			continue
+		}
+		pv, ok := prev[k]
+		if !ok {
+			return "", fmt.Errorf("%w：header %q 的值不能是 %s，請填入實際的值", ErrMaskedHeader, k, HeaderMask)
+		}
+		in[k] = pv
+		changed = true
+	}
+	if !changed {
+		return input, nil
+	}
+	out, _ := json.Marshal(in)
+	return string(out), nil
+}

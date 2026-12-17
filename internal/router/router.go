@@ -46,11 +46,13 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 	api := r.Group("/api")
 	api.Use(tracing, middleware.CrossOriginProtection())
 
-	// 不需登入的路由只有登入/登出
+	// 不需登入的路由：登入/登出、用邀請連結建立帳號
 	authRoutes := api.Group("/auth")
 	{
 		authRoutes.POST("/login", authController.LoginHandler)
 		authRoutes.POST("/logout", authController.LogoutHandler)
+		authRoutes.POST("/invite/check", authController.InviteCheckHandler)
+		authRoutes.POST("/invite/accept", authController.InviteAcceptHandler)
 	}
 
 	// 密碼對了、兩步驟驗證還沒過的 session 也能用（輸入驗證碼、第一次綁定、查狀態）
@@ -121,6 +123,7 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 		userRoutes.PATCH("/:id/status", userController.UpdateUserStatusHandler)
 		userRoutes.DELETE("/:id", userController.DeleteUserHandler)
 		userRoutes.POST("/:id/reset-mfa", userController.ResetMFAHandler)
+		userRoutes.POST("/invites", userController.CreateInviteHandler)
 	}
 
 	// 服務前端建置產物（web/dist），同源部署不需要額外 nginx

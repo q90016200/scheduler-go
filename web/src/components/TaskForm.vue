@@ -157,6 +157,7 @@ defineExpose({ handleSubmit })
         <el-button :icon="Delete" circle @click="headerRows.splice(index, 1)" />
       </div>
       <el-button :icon="Plus" @click="headerRows.push({ key: '', value: '' })">新增 Header</el-button>
+      <div v-if="props.initial" class="field-hint">已存的值會顯示成 ******（不會傳到瀏覽器），不改就沿用原本的值。</div>
     </el-form-item>
     <el-form-item v-if="form.type === 'http'" label="成功狀態碼" prop="success_status_codes">
       <el-input v-model="form.success_status_codes" placeholder="如 200,201,2xx" style="width: 260px" />

@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { getMe, login as apiLogin, logout as apiLogout, verifyMfa as apiVerifyMfa } from '../api/auth'
+import { acceptInvite as apiAcceptInvite, getMe, login as apiLogin, logout as apiLogout, verifyMfa as apiVerifyMfa } from '../api/auth'
 import type { Me } from '../types'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -27,6 +27,12 @@ export const useAuthStore = defineStore('auth', () => {
     checked.value = true
   }
 
+  // 用邀請建立帳號後直接是登入狀態（還要綁 2FA）
+  async function acceptInvite(payload: { token: string; password: string }) {
+    user.value = await apiAcceptInvite(payload)
+    checked.value = true
+  }
+
   async function verifyMfa(code: string) {
     user.value = await apiVerifyMfa(code)
   }
@@ -39,5 +45,5 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  return { user, checked, mfaState, isLoggedIn, isAdmin, fetchMe, login, verifyMfa, logout }
+  return { user, checked, mfaState, isLoggedIn, isAdmin, fetchMe, login, acceptInvite, verifyMfa, logout }
 })

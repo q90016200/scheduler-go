@@ -114,11 +114,10 @@ func (s *AuthService) checkPassword(username, password string) (*models.User, er
 // CreateSession 建立新 session，回傳要放進 cookie 的原始 token（DB 只存 hash）。
 // mfaState 決定這個 session 能做什麼（見 models.MFA_*）
 func (s *AuthService) CreateSession(userID, mfaState, ip, userAgent string) (string, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
+	token, err := newToken()
+	if err != nil {
 		return "", err
 	}
-	token := base64.RawURLEncoding.EncodeToString(buf)
 	if len(userAgent) > 255 {
 		userAgent = userAgent[:255]
 	}
@@ -173,6 +172,15 @@ func (s *AuthService) ChangeOwnPassword(user *models.User, oldPassword, newPassw
 		}
 		return deleteUserSessions(tx, user.ID)
 	})
+}
+
+// newToken 32 bytes 隨機值（base64url），用在 session cookie 與邀請連結；DB 只存 hashToken 後的值
+func newToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
 func hashToken(token string) string {

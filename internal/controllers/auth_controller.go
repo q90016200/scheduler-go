@@ -12,6 +12,7 @@ import (
 	"github.com/q90016200/scheduler-go/internal/services"
 	"github.com/q90016200/scheduler-go/pkg/response"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 type AuthController struct {
@@ -60,6 +61,50 @@ func (ctrl *AuthController) LoginHandler(c *gin.Context) {
 		return
 	}
 	response.Success(c, meResp{User: user, MFAState: state}, "密碼正確，請完成兩步驟驗證")
+}
+
+// InviteCheckHandler 邀請頁先確認連結有效、顯示帳號名稱。token 放 body 不放網址，避免進 log
+func (ctrl *AuthController) InviteCheckHandler(c *gin.Context) {
+	var req models.InviteTokenReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	inv, err := ctrl.services.UserService.PeekInvite(req.Token)
+	if err != nil {
+		failInvite(c, err)
+		return
+	}
+	response.Success(c, gin.H{"user_name": inv.UserName, "expires_at": inv.ExpiresAt}, "成功")
+}
+
+// InviteAcceptHandler 用邀請設密碼、建立帳號，直接登入成「要綁 2FA」的狀態（跟第一次登入一樣強制綁定）
+func (ctrl *AuthController) InviteAcceptHandler(c *gin.Context) {
+	var req models.AcceptInviteReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	user, err := ctrl.services.UserService.AcceptInvite(req.Token, req.Password)
+	if err != nil {
+		failInvite(c, err)
+		return
+	}
+	if !ctrl.startSession(c, user.ID, models.MFA_NEED_ENROLL) {
+		return
+	}
+	response.Success(c, meResp{User: user, MFAState: models.MFA_NEED_ENROLL}, "帳號已建立，請綁定兩步驟驗證")
+}
+
+func failInvite(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, services.ErrInviteInvalid):
+		response.Fail(c, http.StatusNotFound, err.Error(), nil)
+	case errors.Is(err, bcrypt.ErrPasswordTooLong):
+		response.Fail(c, http.StatusBadRequest, "密碼不能超過 72 bytes", nil)
+	case errors.Is(err, gorm.ErrDuplicatedKey):
+		response.Fail(c, http.StatusConflict, "這個帳號名稱已經被使用，請管理員重新邀請", nil)
+	default:
+		failInternal(c, err, "邀請處理失敗")
+	}
 }
 
 // meResp /auth/me 與登入的回應：使用者資料攤平，再加上 session 的兩步驟驗證狀態

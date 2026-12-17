@@ -58,6 +58,31 @@ type CreateUserReq struct {
 	IsAdmin  bool   `json:"is_admin"`
 }
 
+// UserInvite 邀請連結：管理員先決定帳號名稱與角色，對方用連結自己設密碼、綁 2FA。
+// 只存 token 的 hash；24 小時內有效、用一次就刪
+type UserInvite struct {
+	ID        string `json:"-" gorm:"primaryKey;size:64"` // token 的 SHA-256
+	UserName  string `json:"user_name" gorm:"size:20;index"`
+	IsAdmin   bool   `json:"is_admin"`
+	CreatedBy string `json:"created_by" gorm:"size:20"`
+	ExpiresAt int64  `json:"expires_at" gorm:"index"`
+	CreatedAt int64  `json:"created_at" gorm:"autoCreateTime"`
+}
+
+type CreateInviteReq struct {
+	UserName string `json:"user_name" validate:"required,max=20"`
+	IsAdmin  bool   `json:"is_admin"`
+}
+
+type InviteTokenReq struct {
+	Token string `json:"token" validate:"required,max=100"`
+}
+
+type AcceptInviteReq struct {
+	Token    string `json:"token" validate:"required,max=100"`
+	Password string `json:"password" validate:"required,min=10,max=72"`
+}
+
 // UpdateUserReq Password 留空代表不更改密碼
 type UpdateUserReq struct {
 	UserName string `json:"user_name" validate:"required,max=20"`

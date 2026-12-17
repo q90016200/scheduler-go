@@ -1,6 +1,7 @@
 // admin 伺服器端管理工具：直接連 DB，不經過 HTTP，所以 IP 白名單、登入都擋不到它（用來建第一個管理員、救援）。
 //
 //	./admin create [--admin] <user_name>   建立使用者，密碼從終端機輸入（不會留在指令紀錄）
+//	./admin invite [--admin] <user_name>   產生 24 小時有效的邀請連結，對方自己設密碼、綁 2FA
 //	./admin reset-mfa <user_name>          清掉該使用者的兩步驟驗證與所有登入，下次登入要重新綁定（手機掉了的救援）
 package main
 
@@ -20,7 +21,7 @@ import (
 )
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "用法：\n  admin create [--admin] <user_name>\n  admin reset-mfa <user_name>")
+	fmt.Fprintln(os.Stderr, "用法：\n  admin create [--admin] <user_name>\n  admin invite [--admin] <user_name>\n  admin reset-mfa <user_name>")
 	os.Exit(2)
 }
 
@@ -32,6 +33,8 @@ func main() {
 	switch os.Args[1] {
 	case "create":
 		err = create(os.Args[2:])
+	case "invite":
+		err = invite(os.Args[2:])
 	case "reset-mfa":
 		err = resetMFA(os.Args[2:])
 	default:
@@ -73,6 +76,32 @@ func create(args []string) error {
 		return err
 	}
 	fmt.Printf("已建立使用者 %s（id=%s，管理員=%v）\n", user.UserName, user.ID, user.IsAdmin)
+	return nil
+}
+
+func invite(args []string) error {
+	fs := flag.NewFlagSet("invite", flag.ExitOnError)
+	isAdmin := fs.Bool("admin", false, "設為管理員")
+	_ = fs.Parse(args)
+	if fs.NArg() != 1 {
+		usage()
+	}
+	req := models.CreateInviteReq{UserName: fs.Arg(0), IsAdmin: *isAdmin}
+	if err := utils.MyValidator.Struct(req); err != nil {
+		return fmt.Errorf("使用者名稱最多 20 字：%w", err)
+	}
+	db, err := openDB()
+	if err != nil {
+		return err
+	}
+	token, _, err := services.NewUserService(db).CreateInvite(req, "cli")
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return fmt.Errorf("使用者名稱 %q 已存在", req.UserName)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Printf("邀請連結（%s，24 小時內有效、只能用一次；前面接上網站網址）：\n/invite#token=%s\n", req.UserName, token)
 	return nil
 }
 

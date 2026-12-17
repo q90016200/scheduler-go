@@ -3,6 +3,7 @@ import { useAuthStore } from '../stores/auth'
 
 const routes = [
   { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { public: true, bare: true } },
+  { path: '/invite', name: 'invite', component: () => import('../views/InviteView.vue'), meta: { public: true, bare: true } },
   { path: '/mfa/setup', name: 'mfa-setup', component: () => import('../views/MfaSetupView.vue'), meta: { bare: true } },
   { path: '/', redirect: '/dashboard' },
   { path: '/dashboard', name: 'dashboard', component: () => import('../views/DashboardView.vue') },

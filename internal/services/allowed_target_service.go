@@ -9,12 +9,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrInvalidTarget 任務的 endpoint 格式錯誤或不在允許清單上（controller 回 400，訊息直接給使用者看）
-var ErrInvalidTarget = errors.New("invalid target")
+// ErrBadInput 使用者輸入的問題（endpoint 不在允許清單、headers 用了遮罩值…），controller 回 400，訊息直接給使用者看
+var ErrBadInput = errors.New("bad input")
 
-type targetError struct{ error }
+type badInput struct{ error }
 
-func (targetError) Is(target error) bool { return target == ErrInvalidTarget }
+func (badInput) Is(target error) bool { return target == ErrBadInput }
 
 // ErrInvalidPattern 清單項目格式錯誤
 var ErrInvalidPattern = errors.New("invalid pattern")

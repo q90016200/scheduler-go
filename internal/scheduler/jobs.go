@@ -103,13 +103,13 @@ func (cs *CronScheduler) removeLocked(id string) {
 func (cs *CronScheduler) registerTaskJobLocked(task *models.Task) error {
 	runOnce, err := cs.runnerFor(task, models.SOURCE_CRON, "")
 	if err != nil {
-		cs.Log.Error(err, fmt.Sprintf("failed to register cron job: %+v", task))
+		cs.Log.Error(err, fmt.Sprintf("failed to register cron job: task id %s", task.ID))
 		return err
 	}
 
 	entryID, err := cs.Cron.AddFunc(task.Schedule, func() { runOnce(cs.baseCtx) })
 	if err != nil {
-		cs.Log.Error(err, fmt.Sprintf("failed to register cron job: %+v", task))
+		cs.Log.Error(err, fmt.Sprintf("failed to register cron job: task id %s", task.ID))
 		return err
 	}
 

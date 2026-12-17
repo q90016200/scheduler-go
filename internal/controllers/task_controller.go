@@ -71,7 +71,7 @@ func (ctrl *TaskController) CreateTaskHandler(c *gin.Context) {
 	}
 
 	task, err := ctrl.services.TaskServices.CreateTask(req)
-	if errors.Is(err, services.ErrInvalidTarget) {
+	if errors.Is(err, services.ErrBadInput) {
 		response.Fail(c, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
@@ -93,7 +93,7 @@ func (ctrl *TaskController) UpdateTaskHandler(c *gin.Context) {
 	}
 
 	task, err := ctrl.services.TaskServices.UpdateTask(c.Param("id"), req)
-	if errors.Is(err, services.ErrInvalidTarget) {
+	if errors.Is(err, services.ErrBadInput) {
 		response.Fail(c, http.StatusBadRequest, err.Error(), nil)
 		return
 	}

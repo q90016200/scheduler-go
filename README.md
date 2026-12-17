@@ -2,7 +2,7 @@
 ```plaintext
 schdule-go/
 ├── cmd/
-│   ├── admin/              # 伺服器端管理工具：建立使用者/管理員、重設 2FA (go run ./cmd/admin create --admin <name>)
+│   ├── admin/              # 伺服器端管理工具：建立使用者/管理員、邀請連結、重設 2FA (go run ./cmd/admin create --admin <name>)
 │   │   └── main.go
 │   └── migrate/            # 資料庫遷移工具 (go run cmd/migrate/migrate.go)
 │       └── migrate.go
@@ -162,7 +162,7 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 
 ## API 端點
 
-> **除了 `POST /api/auth/login`、`POST /api/auth/logout` 與 `/healthz`，所有端點都需要完整登入**（密碼 + 兩步驟驗證，帶 `session` cookie），否則回 401。`/api/users` 另外需要管理員權限（403）。
+> **除了 `POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/invite/{check,accept}` 與 `/healthz`，所有端點都需要完整登入**（密碼 + 兩步驟驗證，帶 `session` cookie），否則回 401。`/api/users` 另外需要管理員權限（403）。
 
 **錯誤回應格式**：所有回應皆為 `{code, message, data, error, trace}`。驗證失敗（400）時 `error` 為 `[{field, tag, param}]` 陣列，`field` 使用 JSON 欄位名（如 `endpoint`、`retry_count`），前端據此翻成中文欄位與錯誤訊息（`web/src/api/client.ts`）。
 
@@ -178,11 +178,13 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 - `POST /mfa/enroll/confirm`（半登入可用）：body `{code}` 確認綁定，回 `{recovery_codes}`（10 組，只顯示這一次，舊的作廢）。第一次綁定成功即換成完整登入。
 - `POST /mfa/recovery-codes`：重新產生備用碼，body `{password, code}`。
 - `PUT /password`：改自己的密碼，body `{old_password, new_password}`；成功後其他裝置全部登出。
-- 沒有公開註冊：帳號由管理員在 `/api/users` 建立，第一個管理員用 `./admin create --admin <name>`。
+- 沒有公開註冊：帳號由管理員邀請（建議）或在 `/api/users` 直接建立，第一個管理員用 `./admin create --admin <name>`。
+- 邀請：管理員只決定帳號名稱與角色，產生 `<網站>/invite#token=…` 連結（token 在 `#` 後面，瀏覽器不會送給伺服器，不會進 log；DB 只存 SHA-256）。24 小時內有效、只能用一次；同一個名稱重新邀請，舊連結就失效。對方開連結 → `POST /api/auth/invite/check {token}`（回帳號名稱）→ 設密碼 `POST /api/auth/invite/accept {token, password}` → 直接登入成「要綁 2FA」的狀態。伺服器上也可用 `./admin invite [--admin] <name>`（印出 `/invite#token=…`，前面接上網站網址）。
 
 **User**（`/api/users`，僅管理員）：
 - `GET /`（清單，可用 `name`（模糊比對）/`limit`/`offset`）、`GET /:id`、`POST /`、`PUT /:id`（`password` 留空代表不更改密碼）、`DELETE /:id`
 - `PATCH /:id/status`（body 僅需 `{"status": "enabled"|"disabled"}`，只切換啟用狀態）
+- `POST /invites`（body `{user_name, is_admin}`）：建立邀請，回 `{token, user_name, expires_at}`。名稱已存在回 409。
 - `POST /:id/reset-mfa`：清掉該使用者的兩步驟驗證、備用碼與所有 session，下次登入要重新綁定（手機遺失時用）。不能重設自己的。也可在伺服器上用 `./admin reset-mfa <name>`。
 - `is_admin` 設定是否為管理員。密碼 10-72 字，以 bcrypt 雜湊儲存；`status` 沿用 Task/TaskGroup 共用的 `enabled`/`disabled` 慣例。
 - 停用、刪除或改密碼時，該使用者所有 session 立即失效。
@@ -200,7 +202,7 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 - 任務新增以下欄位（皆選填，有預設值）：
   - `retry_count`（0-5，失敗時額外重試次數）、`retry_delay_ms`（0-30000，每次重試間隔毫秒，固定值不做指數退避）
   - `timeout_seconds`（1-120，單次 HTTP/RPC 呼叫逾時秒數，預設 10）
-  - `headers`（自由 JSON 字串，如 `{"Authorization":"Bearer xxx"}`；http 任務轉成 request headers、rpc 任務轉成 gRPC metadata；明文儲存，跟 `payload`/`endpoint` 同信任模型）
+  - `headers`（自由 JSON 字串，如 `{"Authorization":"Bearer xxx"}`；http 任務轉成 request headers、rpc 任務轉成 gRPC metadata；DB 明文儲存。**API 回應裡的值一律遮成 `******`**（key 保留，執行紀錄帶出的任務也一樣）；修改時送回 `******` 代表沿用舊值，新建任務或新的 key 用 `******` 回 400）
   - `success_status_codes`（僅 http 任務；逗號分隔的狀態碼或類別，如 `200,201,2xx`，最多 100 字元。留空沿用預設：HTTP 400 以下視為成功。有設定時，符合者即成功（可把 `404` 之類設為成功）；不符合者失敗，其中 5xx 仍可重試、其餘不重試）
   - `notify_fail_threshold`（1-20，連續失敗達此次數才發一次失敗通知，之後靜音直到成功一次重新累積；0 表示不啟用通知）
   - `notify_telegram`/`notify_slack`（布林，個別勾選要不要收該管道的通知；管道本身要在 `.env` 設定好才會真的送出）

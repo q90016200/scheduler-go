@@ -142,6 +142,20 @@ func (ctrl *UserController) DeleteUserHandler(c *gin.Context) {
 
 // ResetMFAHandler 使用者手機掉了、備用碼也沒了：清掉他的 2FA 與所有 session，下次登入要重新綁定。
 // 不能重設自己的（自己要換手機走「帳號設定 → 重新綁定」，需要密碼 + 驗證碼）
+// CreateInviteHandler 建立邀請連結。回傳 token，前端組成 <網站>/invite#token=...（放 # 後面，不會出現在伺服器或代理的 log）
+func (ctrl *UserController) CreateInviteHandler(c *gin.Context) {
+	var req models.CreateInviteReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	token, inv, err := ctrl.services.UserService.CreateInvite(req, middleware.CurrentUser(c).UserName)
+	if err != nil {
+		failUserErr(c, err, "建立邀請失敗")
+		return
+	}
+	response.Success(c, gin.H{"token": token, "user_name": inv.UserName, "expires_at": inv.ExpiresAt}, "已建立邀請")
+}
+
 func (ctrl *UserController) ResetMFAHandler(c *gin.Context) {
 	if isSelf(c) {
 		response.Fail(c, http.StatusBadRequest, "不能重設自己的兩步驟驗證，請到「帳號設定」重新綁定", nil)

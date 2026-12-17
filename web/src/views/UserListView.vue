@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Key, Plus, Refresh } from '@element-plus/icons-vue'
+import { Delete, Edit, Key, Message, Plus, Refresh } from '@element-plus/icons-vue'
 import UserForm from '../components/UserForm.vue'
 import IconButton from '../components/IconButton.vue'
 import StatusSwitch from '../components/StatusSwitch.vue'
-import { createUser, deleteUser, listUsers, resetUserMfa, updateUser, updateUserStatus } from '../api/users'
+import { createInvite, createUser, deleteUser, listUsers, resetUserMfa, updateUser, updateUserStatus } from '../api/users'
 import { usePagedList } from '../composables/usePagedList'
 import type { Status, User, UserWriteDTO } from '../types'
 
@@ -26,6 +26,40 @@ const { items: users, total, page, pageSize, loading, load, reloadFromFirstPage 
 )
 
 onMounted(load)
+
+// 邀請：管理員只決定帳號名稱與角色，對方用連結自己設密碼（管理員不會知道別人的密碼）
+const inviteVisible = ref(false)
+const inviteForm = reactive({ user_name: '', is_admin: false })
+const inviteLink = ref('')
+const inviting = ref(false)
+
+function openInvite() {
+  inviteForm.user_name = ''
+  inviteForm.is_admin = false
+  inviteLink.value = ''
+  inviteVisible.value = true
+}
+
+async function handleInvite() {
+  inviting.value = true
+  try {
+    const { token } = await createInvite({ user_name: inviteForm.user_name.trim(), is_admin: inviteForm.is_admin })
+    inviteLink.value = `${location.origin}/invite#token=${token}`
+  } catch (err) {
+    ElMessage.error((err as Error).message || '建立邀請失敗')
+  } finally {
+    inviting.value = false
+  }
+}
+
+async function copyInvite() {
+  try {
+    await navigator.clipboard.writeText(inviteLink.value)
+    ElMessage.success('已複製')
+  } catch {
+    ElMessage.error('無法複製，請手動選取')
+  }
+}
 
 function openCreate() {
   editingUser.value = undefined
@@ -104,7 +138,8 @@ async function handleDelete(user: User) {
   <el-card>
     <div class="toolbar filters">
       <el-input v-model="filters.name" placeholder="名稱篩選" clearable style="width: 160px" @change="reloadFromFirstPage" @clear="reloadFromFirstPage" />
-      <IconButton :icon="Plus" label="新增使用者" type="primary" @click="openCreate" />
+      <IconButton :icon="Message" label="邀請使用者" type="primary" @click="openInvite" />
+      <IconButton :icon="Plus" label="直接建立（自訂密碼）" @click="openCreate" />
       <IconButton :icon="Refresh" label="重新整理" :loading="loading" @click="() => load()" />
     </div>
 
@@ -143,6 +178,28 @@ async function handleDelete(user: User) {
       layout="prev, pager, next"
       @current-change="() => load()"
     />
+
+    <el-dialog v-model="inviteVisible" title="邀請使用者" width="520px" append-to-body>
+      <template v-if="!inviteLink">
+        <el-form label-position="top" @submit.prevent="handleInvite">
+          <el-form-item label="使用者名稱（最多 20 字）">
+            <el-input v-model="inviteForm.user_name" maxlength="20" />
+          </el-form-item>
+          <el-form-item>
+            <el-checkbox v-model="inviteForm.is_admin">管理員</el-checkbox>
+          </el-form-item>
+        </el-form>
+      </template>
+      <template v-else>
+        <p>把這個連結傳給 {{ inviteForm.user_name }}。24 小時內有效、只能用一次；重新邀請同一個名稱，舊連結就失效。</p>
+        <el-input :model-value="inviteLink" readonly type="textarea" :rows="3" />
+      </template>
+      <template #footer>
+        <el-button @click="inviteVisible = false">關閉</el-button>
+        <el-button v-if="!inviteLink" type="primary" :loading="inviting" :disabled="!inviteForm.user_name.trim()" @click="handleInvite">產生連結</el-button>
+        <el-button v-else type="primary" @click="copyInvite">複製連結</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="dialogVisible" :title="editingUser ? '編輯使用者' : '新增使用者'" width="500px" append-to-body>
       <UserForm v-if="dialogVisible" ref="formRef" :initial="editingUser" @submit="handleSubmit" />
