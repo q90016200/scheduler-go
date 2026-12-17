@@ -1,31 +1,75 @@
 package middleware
 
 import (
-	"github.com/gin-gonic/gin"
-	"github.com/q90016200/scheduler-go/internal/auth"
-	"github.com/q90016200/scheduler-go/pkg/response"
+	"errors"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/q90016200/scheduler-go/internal/app"
+	"github.com/q90016200/scheduler-go/internal/models"
+	"github.com/q90016200/scheduler-go/pkg/logger"
+	"github.com/q90016200/scheduler-go/pkg/response"
+	"gorm.io/gorm"
 )
 
-// JWTAuthMiddleware 目前未掛載於 router（見 internal/router/router.go），全站 API 暫時開放。
-// 啟用時需同時恢復 web/src/router/index.ts 的登入守衛與 App.vue 的登入殼層。
-func JWTAuthMiddleware() gin.HandlerFunc {
+// SessionCookie 登入 session 的 cookie 名稱
+const SessionCookie = "session"
+
+// ctxUserKey gin context 裡放目前登入使用者（*models.User）的 key
+const ctxUserKey = "currentUser"
+
+// RequireAuth 用 session cookie 找出目前使用者，找不到就 401。
+// 帳號停用、session 過期都在 SessionUser 的同一個查詢裡擋掉
+func RequireAuth(services *app.AppServices) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 從 Cookie 獲取 JWT
-		tokenString, err := c.Cookie("auth_token")
-		if err != nil {
-			response.Fail(c, http.StatusUnauthorized, "No auth token found", nil)
+		token, err := c.Cookie(SessionCookie)
+		if err != nil || token == "" {
+			response.Fail(c, http.StatusUnauthorized, "未登入", nil)
 			return
 		}
-
-		claims, err := auth.ParseToken(tokenString)
+		user, err := services.AuthService.SessionUser(token)
 		if err != nil {
-			response.Fail(c, http.StatusUnauthorized, "無效或過期的 Token", nil)
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				logger.WithTrace(c).Error(err.Error())
+			}
+			response.Fail(c, http.StatusUnauthorized, "未登入或登入已過期", nil)
 			return
 		}
+		c.Set(ctxUserKey, user)
+		c.Next()
+	}
+}
 
-		// 將解析出的 UserID 存入請求上下文中
-		c.Set("userID", claims.UserID)
+// RequireAdmin 必須掛在 RequireAuth 之後
+func RequireAdmin() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if u := CurrentUser(c); u == nil || !u.IsAdmin {
+			response.Fail(c, http.StatusForbidden, "需要管理員權限", nil)
+			return
+		}
+		c.Next()
+	}
+}
+
+// CurrentUser 取得 RequireAuth 放進 context 的使用者；沒經過 RequireAuth 時回 nil
+func CurrentUser(c *gin.Context) *models.User {
+	v, ok := c.Get(ctxUserKey)
+	if !ok {
+		return nil
+	}
+	u, _ := v.(*models.User)
+	return u
+}
+
+// CrossOriginProtection 擋跨站的寫入請求（CSRF）。用標準庫 http.CrossOriginProtection：
+// 看 Sec-Fetch-Site，舊瀏覽器退回比對 Origin 與 Host；GET/HEAD/OPTIONS 一律放行
+func CrossOriginProtection() gin.HandlerFunc {
+	cop := http.NewCrossOriginProtection()
+	return func(c *gin.Context) {
+		if err := cop.Check(c.Request); err != nil {
+			response.Fail(c, http.StatusForbidden, "拒絕跨站請求", nil)
+			return
+		}
 		c.Next()
 	}
 }

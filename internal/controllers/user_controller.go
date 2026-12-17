@@ -6,10 +6,33 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/q90016200/scheduler-go/internal/app"
+	"github.com/q90016200/scheduler-go/internal/middleware"
 	"github.com/q90016200/scheduler-go/internal/models"
+	"github.com/q90016200/scheduler-go/internal/services"
 	"github.com/q90016200/scheduler-go/pkg/response"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
+
+// failUserErr 使用者管理共用的錯誤對應：違反管理員規則 409、密碼過長 400、找不到 404、其餘 500
+func failUserErr(c *gin.Context, err error, internalMsg string) {
+	switch {
+	case errors.Is(err, services.ErrLastAdmin):
+		response.Fail(c, http.StatusConflict, err.Error(), nil)
+	case errors.Is(err, bcrypt.ErrPasswordTooLong):
+		response.Fail(c, http.StatusBadRequest, "密碼不能超過 72 bytes", nil)
+	case errors.Is(err, gorm.ErrDuplicatedKey):
+		response.Fail(c, http.StatusConflict, "使用者名稱已存在", nil)
+	default:
+		failErr(c, err, "使用者不存在", internalMsg)
+	}
+}
+
+// isSelf 管理員不能透過使用者管理停用/刪除自己，也不能在這裡改自己的密碼（要走需要舊密碼的 /auth/password）
+func isSelf(c *gin.Context) bool {
+	u := middleware.CurrentUser(c)
+	return u != nil && u.ID == c.Param("id")
+}
 
 type UserController struct {
 	services *app.AppServices
@@ -55,11 +78,7 @@ func (ctrl *UserController) CreateUserHandler(c *gin.Context) {
 
 	user, err := ctrl.services.UserService.CreateUser(req)
 	if err != nil {
-		if errors.Is(err, gorm.ErrDuplicatedKey) {
-			response.Fail(c, http.StatusConflict, "使用者名稱已存在", nil)
-			return
-		}
-		failInternal(c, err, "建立使用者失敗")
+		failUserErr(c, err, "建立使用者失敗")
 		return
 	}
 
@@ -73,10 +92,14 @@ func (ctrl *UserController) UpdateUserHandler(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
+	if isSelf(c) && (req.Password != "" || req.Status == models.STATUS_DISABLED) {
+		response.Fail(c, http.StatusBadRequest, "不能在這裡停用自己或變更自己的密碼，請到「帳號設定」", nil)
+		return
+	}
 
 	user, err := ctrl.services.UserService.UpdateUser(c.Param("id"), req)
 	if err != nil {
-		failErr(c, err, "使用者不存在", "更新使用者失敗")
+		failUserErr(c, err, "更新使用者失敗")
 		return
 	}
 
@@ -91,8 +114,12 @@ func (ctrl *UserController) UpdateUserStatusHandler(c *gin.Context) {
 		return
 	}
 
+	if isSelf(c) && req.Status == models.STATUS_DISABLED {
+		response.Fail(c, http.StatusBadRequest, "不能停用自己", nil)
+		return
+	}
 	if err := ctrl.services.UserService.UpdateUserStatus(c.Param("id"), req.Status); err != nil {
-		failErr(c, err, "使用者不存在", "更新使用者狀態失敗")
+		failUserErr(c, err, "更新使用者狀態失敗")
 		return
 	}
 
@@ -101,8 +128,12 @@ func (ctrl *UserController) UpdateUserStatusHandler(c *gin.Context) {
 
 // DeleteUserHandler 刪除使用者
 func (ctrl *UserController) DeleteUserHandler(c *gin.Context) {
+	if isSelf(c) {
+		response.Fail(c, http.StatusBadRequest, "不能刪除自己", nil)
+		return
+	}
 	if err := ctrl.services.UserService.DeleteUser(c.Param("id")); err != nil {
-		failErr(c, err, "使用者不存在", "刪除使用者失敗")
+		failUserErr(c, err, "刪除使用者失敗")
 		return
 	}
 

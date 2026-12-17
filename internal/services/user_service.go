@@ -1,11 +1,15 @@
 package services
 
 import (
+	"errors"
+
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/rs/xid"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
+
+// ErrLastAdmin 這個動作會讓系統沒有任何啟用中的管理員
+var ErrLastAdmin = errors.New("不能移除最後一個啟用中的管理員")
 
 type UserService struct {
 	db *gorm.DB
@@ -41,7 +45,7 @@ func (s *UserService) GetUser(id string) (*models.User, error) {
 }
 
 func (s *UserService) CreateUser(input models.CreateUserReq) (*models.User, error) {
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+	hashedPassword, err := hashPassword(input.Password)
 	if err != nil {
 		return nil, err
 	}
@@ -54,8 +58,9 @@ func (s *UserService) CreateUser(input models.CreateUserReq) (*models.User, erro
 	user := &models.User{
 		ID:       xid.New().String(),
 		UserName: input.UserName,
-		Password: string(hashedPassword),
+		Password: hashedPassword,
 		Status:   status,
+		IsAdmin:  input.IsAdmin,
 	}
 	if err := s.db.Create(user).Error; err != nil {
 		return nil, err
@@ -64,50 +69,88 @@ func (s *UserService) CreateUser(input models.CreateUserReq) (*models.User, erro
 	return user, nil
 }
 
-// UpdateUser Password 為空字串時不更改密碼
+// UpdateUser Password 為空字串時不更改密碼；改了密碼或停用，就清掉該使用者所有 session
 func (s *UserService) UpdateUser(id string, input models.UpdateUserReq) (*models.User, error) {
 	var user models.User
-	if err := s.db.First(&user, "id = ?", id).Error; err != nil {
-		return nil, err
-	}
-
-	user.UserName = input.UserName
-	if input.Status != "" {
-		user.Status = input.Status
-	}
-	if input.Password != "" {
-		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
-		if err != nil {
-			return nil, err
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.First(&user, "id = ?", id).Error; err != nil {
+			return err
 		}
-		user.Password = string(hashedPassword)
-	}
-
-	if err := s.db.Save(&user).Error; err != nil {
+		killSessions := false
+		user.UserName = input.UserName
+		if input.Status != "" && input.Status != user.Status {
+			user.Status = input.Status
+			killSessions = input.Status == models.STATUS_DISABLED
+		}
+		user.IsAdmin = input.IsAdmin
+		if input.Password != "" {
+			hashed, err := hashPassword(input.Password)
+			if err != nil {
+				return err
+			}
+			user.Password = hashed
+			killSessions = true
+		}
+		if err := tx.Save(&user).Error; err != nil {
+			return err
+		}
+		if err := ensureActiveAdmin(tx); err != nil {
+			return err
+		}
+		if killSessions {
+			return deleteUserSessions(tx, id)
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-
 	return &user, nil
 }
 
 func (s *UserService) UpdateUserStatus(id, status string) error {
-	result := s.db.Model(&models.User{}).Where("id = ?", id).Update("status", status)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.User{}).Where("id = ?", id).Update("status", status)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if err := ensureActiveAdmin(tx); err != nil {
+			return err
+		}
+		if status == models.STATUS_DISABLED {
+			return deleteUserSessions(tx, id)
+		}
+		return nil
+	})
 }
 
+// DeleteUser session 由外鍵 OnDelete:CASCADE 一起刪掉
 func (s *UserService) DeleteUser(id string) error {
-	result := s.db.Where("id = ?", id).Delete(&models.User{})
-	if result.Error != nil {
-		return result.Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		result := tx.Where("id = ?", id).Delete(&models.User{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return ensureActiveAdmin(tx)
+	})
+}
+
+// ensureActiveAdmin 在交易裡、變更「之後」檢查還有沒有啟用中的管理員，沒有就回 ErrLastAdmin 讓整筆交易 rollback。
+// ponytail: 兩個管理員同時互相停用時，兩筆交易各自看得到對方還在（READ COMMITTED），有機會兩個都被停用；
+// 真的發生就用 ./admin create --admin 再建一個
+func ensureActiveAdmin(tx *gorm.DB) error {
+	var n int64
+	if err := tx.Model(&models.User{}).Where("is_admin = ? AND status = ?", true, models.STATUS_ENABLED).Count(&n).Error; err != nil {
+		return err
 	}
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
+	if n == 0 {
+		return ErrLastAdmin
 	}
 	return nil
 }

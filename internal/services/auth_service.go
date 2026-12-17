@@ -1,7 +1,15 @@
 package services
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
+	"sync"
+	"time"
+
+	"github.com/q90016200/scheduler-go/config"
 	"github.com/q90016200/scheduler-go/internal/models"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -13,15 +21,45 @@ var ErrUserDisabled = errors.New("帳號已停用")
 // 其他錯誤（DB 連線等）原樣回傳，讓 controller 記 log 回 500，不被當成「密碼錯誤」吞掉
 var ErrInvalidCredentials = errors.New("invalid credentials")
 
+// ErrLoginLocked 同一個「帳號 + IP」連續輸錯太多次
+var ErrLoginLocked = errors.New("login locked")
+
+const (
+	maxLoginFailures = 5
+	loginLockFor     = 15 * time.Minute
+)
+
 type AuthService struct {
-	db *gorm.DB
+	db      *gorm.DB
+	limiter *loginLimiter
 }
 
 func NewAuthService(db *gorm.DB) *AuthService {
-	return &AuthService{db: db}
+	return &AuthService{db: db, limiter: newLoginLimiter()}
 }
 
-func (s *AuthService) Authenticate(username, password string) (*models.User, error) {
+// Authenticate 驗證帳密。鎖定以「帳號 + IP」為單位：別人亂試只會鎖住他自己的 IP，鎖不到真正的使用者
+func (s *AuthService) Authenticate(username, password, ip string) (*models.User, error) {
+	key := username + "|" + ip
+	if s.limiter.locked(key) {
+		return nil, ErrLoginLocked
+	}
+	user, err := s.checkPassword(username, password)
+	if errors.Is(err, ErrInvalidCredentials) {
+		s.limiter.fail(key)
+		return nil, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.limiter.reset(key)
+	if user.Status == models.STATUS_DISABLED {
+		return nil, ErrUserDisabled
+	}
+	return user, nil
+}
+
+func (s *AuthService) checkPassword(username, password string) (*models.User, error) {
 	var user models.User
 	if err := s.db.Where("user_name = ?", username).First(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -35,8 +73,134 @@ func (s *AuthService) Authenticate(username, password string) (*models.User, err
 		}
 		return nil, err
 	}
-	if user.Status == models.STATUS_DISABLED {
-		return nil, ErrUserDisabled
+	return &user, nil
+}
+
+// CreateSession 建立新 session，回傳要放進 cookie 的原始 token（DB 只存 hash）
+func (s *AuthService) CreateSession(userID, ip, userAgent string) (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(buf)
+	if len(userAgent) > 255 {
+		userAgent = userAgent[:255]
+	}
+	sess := models.Session{
+		ID:        hashToken(token),
+		UserID:    userID,
+		ExpiresAt: time.Now().Add(time.Duration(config.AppConfig.SessionMaxAgeSeconds) * time.Second).Unix(),
+		IP:        ip,
+		UserAgent: userAgent,
+	}
+	if err := s.db.Create(&sess).Error; err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// SessionUser 用 cookie token 找出目前登入的使用者；過期、找不到、帳號停用都回 gorm.ErrRecordNotFound
+func (s *AuthService) SessionUser(token string) (*models.User, error) {
+	var user models.User
+	err := s.db.Joins("JOIN sessions ON sessions.user_id = users.id").
+		Where("sessions.id = ? AND sessions.expires_at > ? AND users.status = ?",
+			hashToken(token), time.Now().Unix(), models.STATUS_ENABLED).
+		First(&user).Error
+	if err != nil {
+		return nil, err
 	}
 	return &user, nil
+}
+
+func (s *AuthService) DeleteSession(token string) error {
+	return s.db.Where("id = ?", hashToken(token)).Delete(&models.Session{}).Error
+}
+
+// ChangeOwnPassword 自己改密碼：要先驗證舊密碼；成功後清掉這個人所有 session（呼叫端再發一個新的）
+func (s *AuthService) ChangeOwnPassword(user *models.User, oldPassword, newPassword string) error {
+	if _, err := s.checkPassword(user.UserName, oldPassword); err != nil {
+		return err
+	}
+	hashed, err := hashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.User{}).Where("id = ?", user.ID).Update("password", hashed).Error; err != nil {
+			return err
+		}
+		return deleteUserSessions(tx, user.ID)
+	})
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func hashPassword(password string) (string, error) {
+	b, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	return string(b), err
+}
+
+func deleteUserSessions(tx *gorm.DB, userID string) error {
+	return tx.Where("user_id = ?", userID).Delete(&models.Session{}).Error
+}
+
+// loginLimiter 記錄登入失敗次數。
+// ponytail: 存在記憶體，重啟就清空；本服務本來就只能跑一台（cron 不能多台重複跑），多台時要改存 DB
+type loginLimiter struct {
+	mu      sync.Mutex
+	entries map[string]*loginEntry
+	now     func() time.Time
+}
+
+type loginEntry struct {
+	failures    int
+	lockedUntil time.Time
+	lastFail    time.Time
+}
+
+func newLoginLimiter() *loginLimiter {
+	return &loginLimiter{entries: map[string]*loginEntry{}, now: time.Now}
+}
+
+func (l *loginLimiter) locked(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.entries[key]
+	return e != nil && l.now().Before(e.lockedUntil)
+}
+
+func (l *loginLimiter) fail(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.prune(now)
+	e := l.entries[key]
+	if e == nil {
+		e = &loginEntry{}
+		l.entries[key] = e
+	}
+	e.failures++
+	e.lastFail = now
+	if e.failures >= maxLoginFailures {
+		e.lockedUntil = now.Add(loginLockFor)
+		e.failures = 0
+	}
+}
+
+func (l *loginLimiter) reset(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.entries, key)
+}
+
+// prune 清掉超過鎖定時間沒有再失敗、也沒在鎖定中的紀錄，避免 map 無限長大
+func (l *loginLimiter) prune(now time.Time) {
+	for k, e := range l.entries {
+		if now.Sub(e.lastFail) > loginLockFor && now.After(e.lockedUntil) {
+			delete(l.entries, k)
+		}
+	}
 }

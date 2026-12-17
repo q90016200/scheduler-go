@@ -2,6 +2,8 @@
 ```plaintext
 schdule-go/
 ├── cmd/
+│   ├── admin/              # 伺服器端管理工具：建立使用者/管理員 (go run ./cmd/admin create --admin <name>)
+│   │   └── main.go
 │   └── migrate/            # 資料庫遷移工具 (go run cmd/migrate/migrate.go)
 │       └── migrate.go
 ├── config/                 # 配置檔案和初始化
@@ -12,8 +14,6 @@ schdule-go/
 ├── internal/               # 私有應用程式邏輯
 │   ├── app/                # 依賴組裝 (AppServices)
 │   │   └── app_services.go
-│   ├── auth/               # JWT 簽發/解析
-│   │   └── jwt.go
 │   ├── database/           # 資料庫連線和初始化
 │   │   └── database.go
 │   ├── controllers/        # 控制器層（處理 API 請求）
@@ -38,7 +38,8 @@ schdule-go/
 │   ├── notify/             # 失敗通知（notify.go 分派；telegram.go / slack.go），由 jobs.go 呼叫
 │   ├── ssrf/               # 任務執行連線的 SSRF 防護（ssrf.go，見下方「安全性」）
 │   ├── middleware/         # 中介軟體
-│   │   ├── auth_middleware.go
+│   │   ├── auth_middleware.go  # session 登入、管理員、跨站請求（CSRF）防護
+│   │   ├── ip_allowlist.go     # 來源 IP 白名單
 │   │   └── tracing_middleware.go # trace_id（沿用 X-Request-ID 或自動產生）
 │   └── router/             # 路由設定，同時負責服務 web/dist 前端靜態檔（SPA fallback）
 │       └── router.go
@@ -84,7 +85,13 @@ schdule-go/
    go run cmd/migrate/migrate.go
    ```
 
-   會自動建立/更新 `User`、`Task`、`TaskGroup`、`TaskExecutionLog` 四張表，schema 有異動時重跑即可。
+   會自動建立/更新 `User`、`Session`、`Task`、`TaskGroup`、`TaskExecutionLog` 五張表，schema 有異動時重跑即可。
+
+   **建立第一個管理員**（系統沒有公開註冊，帳號只能由管理員或這個工具建立）：
+
+   ```bash
+   go run ./cmd/admin create --admin alice   # 會要求輸入兩次密碼（10-72 字）
+   ```
 
 4. **啟動後端**
 
@@ -113,12 +120,15 @@ repo 根目錄的 `Dockerfile` 為多階段建置（前端 `npm run build` → G
 ```bash
 docker build -t schedule-go .
 docker run --rm --env-file .env schedule-go ./migrate   # 遷移
+docker run --rm -it --env-file .env schedule-go ./admin create --admin alice   # 建第一個管理員（-it 才能輸入密碼）
 docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 ```
 
 部署前請調整 `.env`（`.env.example` 是本機開發值，不宜直接沿用）：
 
 - `APP_SECRET` 換成隨機字串，不要保留 `change-me-…`。
+- `COOKIE_SECURE`：有 HTTPS 時設 `true`（預設值）；純 http 的測試機要設 `false`，否則瀏覽器不會送出登入 cookie，會一直被導回登入頁。
+- 前面有反向代理（Caddy、nginx）時，把代理的 IP 填進 `TRUSTED_PROXIES`，否則伺服器看到的來源 IP 全都是代理的 IP（影響 IP 白名單與登入鎖定）。
 - `APP_ENV=production`。`.env.example` 為 `development`，會讓 gin 維持 debug 模式並把 `LOG_LEVEL` 預設成 `debug`。
 - `POSTGRES_HOST` 要改成容器可達的位址：Docker Desktop 用 `host.docker.internal`；Linux 需加上 `--add-host=host.docker.internal:host-gateway`，不能用 `127.0.0.1`。
 - 要保留 `logs/app.log` 時掛載 volume：`-v $(pwd)/logs:/app/logs`（目錄需讓 uid `10001` 可寫），否則容器重建後日誌會消失。
@@ -134,9 +144,11 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 | `GIN_MODE` | Gin 執行模式（`debug`/`release`） | `debug` |
 | `APP_ENV` | 應用程式環境（`development`/production 等），影響預設 `LOG_LEVEL` | `development` |
 | `SERVER_PORT` | Gin 監聽埠（必填） | - |
-| `SERVER_DOMAIN` | cookie 的 domain | - |
-| `APP_SECRET` | JWT 簽章金鑰。缺少會在啟動時 `log.Fatalf`，不會帶著空金鑰跑起來 | - |
-| `TOKEN_EXPIRY` | JWT/cookie 有效秒數 | `604800`（7 天） |
+| `APP_SECRET` | 應用程式金鑰（必填）。缺少會在啟動時 `log.Fatalf` | - |
+| `SESSION_MAX_AGE` | 登入 session 最長有效秒數，到期要重新登入 | `604800`（7 天） |
+| `COOKIE_SECURE` | session cookie 是否只走 HTTPS。純 http 環境要設 `false` | `true` |
+| `ALLOWED_CLIENT_IPS` | 允許連進來的來源 IP / CIDR（逗號分隔）；網頁與 API 都擋，`/healthz` 不擋。留空 = 不限制。格式錯誤會啟動失敗。被擋時頁面會顯示伺服器看到的 IP | 空 |
+| `TRUSTED_PROXIES` | 信任的反向代理 IP / CIDR，只有它們送來的 `X-Forwarded-For` 才採用。留空 = 一律用 TCP 連線 IP（避免 header 被偽造） | 空 |
 | `EXECUTION_LOG_RETENTION_DAYS` | 任務執行紀錄保留天數，超過會被每日排程清除 | `120` |
 | `SSRF_ALLOW_PRIVATE_TARGETS` | 設 `true` 時關閉任務執行的 SSRF 防護（連 loopback/metadata 位址都放行），僅供確實需要打 loopback 的情境使用 | `false` |
 | `TIMEZONE` | 應用時區（IANA 名稱）。cron 排程、資料庫連線 `TimeZone`、日誌時間戳（`time.Local`）都以此為準，不受主機/容器本機時區影響；無效值會在啟動時 `log.Fatalf`。單一任務可在排程前加 `CRON_TZ=` 覆寫，如 `CRON_TZ=Asia/Tokyo 0 9 * * *` | `Asia/Taipei` |
@@ -148,18 +160,25 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 
 ## API 端點
 
-> **登入/註冊目前暫時停用**：`JWTAuthMiddleware` 未掛載在任何路由上，前端也拿掉了未登入導向 `/login` 的守衛，所有端點與頁面皆可直接使用，不需登入。恢復登入時，在 `internal/router/router.go` 掛回 `JWTAuthMiddleware`，並還原前端的路由守衛（`web/src/router/index.ts`）。
+> **除了 `POST /api/auth/login`、`POST /api/auth/logout` 與 `/healthz`，所有端點都需要登入**（帶 `session` cookie），否則回 401。`/api/users` 另外需要管理員權限（403）。
 
 **錯誤回應格式**：所有回應皆為 `{code, message, data, error, trace}`。驗證失敗（400）時 `error` 為 `[{field, tag, param}]` 陣列，`field` 使用 JSON 欄位名（如 `endpoint`、`retry_count`），前端據此翻成中文欄位與錯誤訊息（`web/src/api/client.ts`）。
 
 **健康檢查**：`GET /healthz`（在 `/api` 之外，不掛 tracing，也不寫進 gin access log）。資料庫 ping 成功回 200 `{"status":"ok"}`，失敗回 503，供容器/負載平衡器探測。
 
-**Auth**（`/api/auth`）：`POST /register`、`POST /login`（設定 `auth_token` HttpOnly cookie；帳號 `status` 為 `disabled` 時登入會被拒絕）、`POST /logout`、`GET /me`（取得目前使用者，需帶有效 cookie 才有意義）。
+**Auth**（`/api/auth`）：
+- `POST /login`：成功時設定 `session` cookie（`HttpOnly`、`SameSite=Lax`，`Secure` 依 `COOKIE_SECURE`），回傳使用者資料；cookie 只含隨機 token，DB 只存它的 SHA-256。停用的帳號回 401。同一個「帳號 + 來源 IP」連續錯 5 次鎖 15 分鐘（回 429），所以別人亂試鎖不到你。
+- `POST /logout`：刪除這個 session（伺服器端立即失效）。
+- `GET /me`：目前使用者（含 `is_admin`）。
+- `PUT /password`：改自己的密碼，body `{old_password, new_password}`；成功後其他裝置全部登出。
+- 沒有公開註冊：帳號由管理員在 `/api/users` 建立，第一個管理員用 `./admin create --admin <name>`。
 
-**User**（`/api/users`）：
+**User**（`/api/users`，僅管理員）：
 - `GET /`（清單，可用 `name`（模糊比對）/`limit`/`offset`）、`GET /:id`、`POST /`、`PUT /:id`（`password` 留空代表不更改密碼）、`DELETE /:id`
 - `PATCH /:id/status`（body 僅需 `{"status": "enabled"|"disabled"}`，只切換啟用狀態）
-- 密碼一律以 bcrypt 雜湊儲存；`status` 沿用 Task/TaskGroup 共用的 `enabled`/`disabled` 慣例。
+- `is_admin` 設定是否為管理員。密碼 10-72 字，以 bcrypt 雜湊儲存；`status` 沿用 Task/TaskGroup 共用的 `enabled`/`disabled` 慣例。
+- 停用、刪除或改密碼時，該使用者所有 session 立即失效。
+- 不能停用/刪除自己，也不能在這裡改自己的密碼（走 `PUT /api/auth/password`）；任何讓系統沒有啟用中管理員的操作回 409。
 
 **Task**（`/api/tasks`）：
 - `GET /`（清單，可用 `status`/`group_id`/`name`（模糊比對）/`sort_field`/`sort_order`/`limit`/`offset` 查詢參數）；每筆任務會多帶 `next_run_at`（unix 秒，只有已啟用且成功掛上 cron job 的任務才有值，其餘為 `null`）
@@ -194,7 +213,8 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 ## 安全性
 
 - **SSRF 防護**：`http`/`rpc` 任務執行時，連線會擋下 loopback（`127.0.0.1`）、link-local（含雲端 metadata 位址 `169.254.169.254`）與未指定位址（`0.0.0.0`），且是在實際連線當下檢查已解析出的 IP，不受 DNS rebinding 影響。**刻意不封鎖 RFC1918 私有網段**——這是內部排程工具，打內網服務是其本職功能。確實需要打 loopback 時可設定 `SSRF_ALLOW_PRIVATE_TARGETS=true`，但這會關閉整組防護，請謹慎使用。
-- **登入/註冊目前暫時停用**（見上方端點列表前的說明），所有端點無需認證即可呼叫；請只在受信任的內部網路中部署。
+- **登入**：伺服器端 session（登出、停用帳號立即生效），沒有公開註冊。會改資料的請求用標準庫 `http.CrossOriginProtection` 擋跨站請求（CSRF）。
+- **來源 IP 白名單**：`ALLOWED_CLIENT_IPS`（見環境變數）。被鎖在外面時，清空該變數或加上正確 IP 後重啟即可；`./admin` 直接連資料庫，不受白名單影響。
 
 ## 日誌與追蹤
 

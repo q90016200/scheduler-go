@@ -163,6 +163,10 @@ func (cs *CronScheduler) StartScheduler() {
 			return
 		}
 		cs.Log.Info(fmt.Sprintf("已清除 %d 筆超過 %d 天的執行紀錄", result.RowsAffected, config.AppConfig.ExecutionLogRetentionDays))
+
+		if err := cs.db.Where("expires_at < ?", time.Now().Unix()).Delete(&models.Session{}).Error; err != nil {
+			cs.Log.Error(err, "清除過期 session 失敗")
+		}
 	})
 	if err != nil {
 		cs.Log.Error(err, "Failed to schedule execution log cleanup task")

@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
 
 const routes = [
   { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { public: true } },
@@ -27,13 +28,26 @@ const routes = [
     component: () => import('../views/TaskGroupFormView.vue'),
     props: true,
   },
-  { path: '/users', name: 'users', component: () => import('../views/UserListView.vue') },
+  { path: '/users', name: 'users', component: () => import('../views/UserListView.vue'), meta: { admin: true } },
+  { path: '/account', name: 'account', component: () => import('../views/AccountView.vue') },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('../views/NotFoundView.vue'), meta: { public: true } },
 ]
 
 const router = createRouter({
   history: createWebHistory(),
   routes,
+})
+
+// 沒登入一律導到 /login（帶 redirect 回來）；管理員頁面非管理員導回首頁。真正的權限檢查在後端
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  if (!auth.checked) await auth.fetchMe()
+  if (to.meta.public) {
+    return to.name === 'login' && auth.isLoggedIn ? '/' : true
+  }
+  if (!auth.isLoggedIn) return { name: 'login', query: { redirect: to.fullPath } }
+  if (to.meta.admin && !auth.isAdmin) return '/'
+  return true
 })
 
 export default router

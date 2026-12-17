@@ -21,14 +21,15 @@ COPY internal/ internal/
 COPY pkg/ pkg/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/server . \
- && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/migrate ./cmd/migrate
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/migrate ./cmd/migrate \
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/admin ./cmd/admin
 
 # ---- 執行 ----
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates \
  && adduser -D -H -u 10001 app
 WORKDIR /app
-COPY --from=go /out/server /out/migrate ./
+COPY --from=go /out/server /out/migrate /out/admin ./
 COPY --from=web /src/web/dist ./web/dist
 # 程式以相對路徑寫 logs/app.log、讀 web/dist，工作目錄需可寫
 RUN mkdir logs && chown app:app logs

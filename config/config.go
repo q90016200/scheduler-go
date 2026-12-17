@@ -2,6 +2,7 @@ package config
 
 import (
 	"log"
+	"net/netip"
 	"strings"
 	"time"
 	_ "time/tzdata" // 內嵌時區資料庫，容器映像沒裝 tzdata 時 LoadLocation 仍可用
@@ -13,10 +14,12 @@ import (
 type Config struct {
 	AppEnv                    string
 	ServerPort                string
-	ServerDomain              string
 	AppSecret                 string
 	PostgresConfig            PostgresConfig
-	TokenExpirySeconds        int
+	SessionMaxAgeSeconds      int
+	CookieSecure              bool
+	AllowedClientIPs          []netip.Prefix // 空 = 不限制來源 IP
+	TrustedProxies            []string       // 空 = 不信任任何代理的 X-Forwarded-For
 	ExecutionLogRetentionDays int
 	SSRFAllowPrivateTargets   bool
 	LogLevel                  string
@@ -71,7 +74,8 @@ func LoadConfig() {
 	}
 
 	viper.SetDefault("APP_ENV", "development")
-	viper.SetDefault("TOKEN_EXPIRY", 604800)
+	viper.SetDefault("SESSION_MAX_AGE", 604800)
+	viper.SetDefault("COOKIE_SECURE", true)
 	viper.SetDefault("EXECUTION_LOG_RETENTION_DAYS", 120)
 	viper.SetDefault("TIMEZONE", "Asia/Taipei")
 	viper.SetDefault("POSTGRES_SSLMODE", "disable")
@@ -79,9 +83,22 @@ func LoadConfig() {
 	viper.SetDefault("POSTGRES_MAX_IDLE_CONNS", 5)
 	viper.SetDefault("POSTGRES_CONN_MAX_LIFETIME_MINUTES", 60)
 
-	tokenExpirySeconds := viper.GetInt("TOKEN_EXPIRY")
-	if tokenExpirySeconds <= 0 {
-		tokenExpirySeconds = 604800
+	sessionMaxAge := viper.GetInt("SESSION_MAX_AGE")
+	if sessionMaxAge <= 0 {
+		sessionMaxAge = 604800
+	}
+
+	allowedClientIPs, err := ParsePrefixes(viper.GetString("ALLOWED_CLIENT_IPS"))
+	if err != nil {
+		log.Fatalf("ALLOWED_CLIENT_IPS 格式錯誤: %v", err)
+	}
+	trustedProxies, err := ParsePrefixes(viper.GetString("TRUSTED_PROXIES"))
+	if err != nil {
+		log.Fatalf("TRUSTED_PROXIES 格式錯誤: %v", err)
+	}
+	var trustedProxyStrs []string
+	for _, p := range trustedProxies {
+		trustedProxyStrs = append(trustedProxyStrs, p.String())
 	}
 
 	executionLogRetentionDays := viper.GetInt("EXECUTION_LOG_RETENTION_DAYS")
@@ -100,9 +117,11 @@ func LoadConfig() {
 	AppConfig = Config{
 		AppEnv:                    viper.GetString("APP_ENV"),
 		ServerPort:                viper.GetString("SERVER_PORT"),
-		ServerDomain:              viper.GetString("SERVER_DOMAIN"),
 		AppSecret:                 viper.GetString("APP_SECRET"),
-		TokenExpirySeconds:        tokenExpirySeconds,
+		SessionMaxAgeSeconds:      sessionMaxAge,
+		CookieSecure:              viper.GetBool("COOKIE_SECURE"),
+		AllowedClientIPs:          allowedClientIPs,
+		TrustedProxies:            trustedProxyStrs,
 		ExecutionLogRetentionDays: executionLogRetentionDays,
 		SSRFAllowPrivateTargets:   viper.GetBool("SSRF_ALLOW_PRIVATE_TARGETS"),
 		LogLevel:                  viper.GetString("LOG_LEVEL"),
@@ -142,4 +161,31 @@ func LoadConfig() {
 	if len(missing) > 0 {
 		log.Fatalf("缺少必要的環境變數: %s", strings.Join(missing, ", "))
 	}
+}
+
+// ParsePrefixes 解析逗號分隔的 IP / CIDR 清單（單一 IP 視為 /32 或 /128），空字串回傳 nil。
+// 任何一項格式錯誤都回傳錯誤，讓啟動直接失敗，避免「以為有擋其實沒擋」
+func ParsePrefixes(s string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, item := range strings.Split(s, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if strings.Contains(item, "/") {
+			p, err := netip.ParsePrefix(item)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, err
+		}
+		a = a.Unmap()
+		out = append(out, netip.PrefixFrom(a, a.BitLen()))
+	}
+	return out, nil
 }

@@ -92,6 +92,12 @@ async function handleDelete(user: User) {
 
     <el-table :data="users" style="width: 100%">
       <el-table-column prop="user_name" label="使用者名稱" />
+      <el-table-column label="角色" width="100">
+        <template #default="{ row }">
+          <el-tag v-if="row.is_admin" type="warning" size="small">管理員</el-tag>
+          <span v-else>一般</span>
+        </template>
+      </el-table-column>
       <el-table-column label="狀態" width="140">
         <template #default="{ row }">
           <StatusSwitch

@@ -20,7 +20,7 @@ func main() {
 
 	// 執行遷移
 	fmt.Println("Running database migrations...")
-	err = db.AutoMigrate(&models.User{}, &models.Task{}, &models.TaskGroup{}, &models.TaskExecutionLog{})
+	err = db.AutoMigrate(&models.User{}, &models.Session{}, &models.Task{}, &models.TaskGroup{}, &models.TaskExecutionLog{})
 	if err != nil {
 		log.Fatalf("Failed to migrate database: %v", err)
 	}

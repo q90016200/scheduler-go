@@ -18,6 +18,7 @@ export interface User {
   id: string
   user_name: string
   status: Status
+  is_admin: boolean
 }
 
 export type TaskType = 'http' | 'rpc'
@@ -149,6 +150,7 @@ export type UserWriteDTO = {
   user_name: string
   password?: string
   status?: Status
+  is_admin: boolean
 }
 
 export type ListUsersResult = Paged<'users', User>

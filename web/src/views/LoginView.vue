@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
 const loading = ref(false)
 
@@ -17,7 +18,9 @@ async function handleSubmit() {
   loading.value = true
   try {
     await auth.login(form)
-    router.push('/tasks')
+    // 只接受站內路徑，避免 ?redirect=https://evil 這種開放式轉址
+    const redirect = route.query.redirect
+    router.push(typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : '/')
   } catch (err) {
     ElMessage.error((err as Error).message || '登入失敗')
   } finally {

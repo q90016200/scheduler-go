@@ -1,6 +1,7 @@
 import axios from 'axios'
 import type { ApiEnvelope, ValidationFieldError } from '../types'
 import router from '../router'
+import { useAuthStore } from '../stores/auth'
 
 const http = axios.create({
   baseURL: '/api',
@@ -24,6 +25,8 @@ const FIELD_LABELS: Record<string, string> = {
   notify_fail_threshold: '失敗通知門檻',
   user_name: '使用者名稱',
   password: '密碼',
+  old_password: '舊密碼',
+  new_password: '新密碼',
   repeat: '重複次數',
   interval_ms: '呼叫間隔',
 }
@@ -57,8 +60,11 @@ function formatEnvelopeError(env?: ApiEnvelope<unknown>): string | undefined {
 http.interceptors.response.use(
   ((res: { data: ApiEnvelope<unknown> }) => res.data.data) as any,
   (err) => {
-    if (err.response?.status === 401 && router.currentRoute.value.path !== '/login') {
-      router.push('/login')
+    if (err.response?.status === 401) {
+      useAuthStore().user = null
+      if (router.currentRoute.value.name !== 'login') {
+        router.push({ name: 'login', query: { redirect: router.currentRoute.value.fullPath } })
+      }
     }
     const env = err.response?.data as ApiEnvelope<unknown> | undefined
     let message = formatEnvelopeError(env) || err.message

@@ -13,11 +13,15 @@ const form = reactive<UserWriteDTO>({
   user_name: props.initial?.user_name ?? '',
   password: '',
   status: props.initial?.status ?? 'enabled',
+  is_admin: props.initial?.is_admin ?? false,
 })
 
 const rules: FormRules<UserWriteDTO> = {
   user_name: [{ required: true, message: '請輸入使用者名稱', trigger: 'blur' }],
-  password: [{ required: !props.initial, message: '請輸入密碼', trigger: 'blur' }],
+  password: [
+    { required: !props.initial, message: '請輸入密碼', trigger: 'blur' },
+    { min: 10, max: 72, message: '密碼長度須為 10-72 字', trigger: 'blur' },
+  ],
 }
 
 async function handleSubmit() {
@@ -40,6 +44,9 @@ defineExpose({ handleSubmit })
     </el-form-item>
     <el-form-item label="狀態">
       <StatusSwitch v-model="form.status" />
+    </el-form-item>
+    <el-form-item label="管理員">
+      <el-switch v-model="form.is_admin" />
     </el-form-item>
   </el-form>
 </template>

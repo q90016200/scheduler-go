@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/gin-gonic/gin"
 	"github.com/q90016200/scheduler-go/config"
 	"github.com/q90016200/scheduler-go/internal/app"
@@ -43,6 +44,18 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
+	// 只採用 TRUSTED_PROXIES 內代理送來的 X-Forwarded-For；空 = 一律用 TCP 連線 IP（gin 預設是全部信任，可被偽造）
+	if err := r.SetTrustedProxies(config.AppConfig.TrustedProxies); err != nil {
+		log.Fatalf("TRUSTED_PROXIES 無效: %v", err)
+	}
+	allowedIPs, proxies := "不限制", "無"
+	if len(config.AppConfig.AllowedClientIPs) > 0 {
+		allowedIPs = fmt.Sprint(config.AppConfig.AllowedClientIPs)
+	}
+	if len(config.AppConfig.TrustedProxies) > 0 {
+		proxies = fmt.Sprint(config.AppConfig.TrustedProxies)
+	}
+	logger.Log.Infof("IP 白名單：%s；信任代理：%s", allowedIPs, proxies)
 	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipPaths: []string{"/healthz"}}), gin.Recovery())
 	r = router.SetupRouter(r, services, db)
 

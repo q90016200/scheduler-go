@@ -1,20 +1,27 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
-import { Folder, Histogram, List, Odometer } from '@element-plus/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Folder, Histogram, List, Odometer, SwitchButton, User } from '@element-plus/icons-vue'
 import { useAuthStore } from './stores/auth'
 import { autoRefreshEnabled } from './composables/useAutoRefresh'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 
-// 使用者管理（/users）先不放進導覽，路由保留
-const nav = [
+// 使用者管理只給管理員看（後端 /api/users 也只給管理員用）
+const nav = computed(() => [
   { to: '/dashboard', label: '儀表板', icon: Odometer },
   { to: '/tasks', label: '任務', icon: List },
   { to: '/groups', label: '任務群組', icon: Folder },
   { to: '/executions', label: '執行紀錄', icon: Histogram },
-]
+  ...(auth.isAdmin ? [{ to: '/users', label: '使用者', icon: User }] : []),
+])
+
+async function handleLogout() {
+  await auth.logout()
+  router.push('/login')
+}
 // 詳情頁（/tasks/:id、/executions/:id）也要讓所屬選單亮起，所以比對第一段路徑
 const section = computed(() => '/' + route.path.split('/')[1])
 </script>
@@ -31,7 +38,10 @@ const section = computed(() => '/' + route.path.split('/')[1])
       </nav>
       <div class="side-foot">
         <el-switch v-model="autoRefreshEnabled" size="small" active-text="自動刷新" />
-        <span v-if="auth.user" class="avatar" :title="auth.user.user_name">{{ auth.user.user_name.slice(0, 1).toUpperCase() }}</span>
+        <template v-if="auth.user">
+          <router-link to="/account" class="avatar" :title="`${auth.user.user_name}（帳號設定）`">{{ auth.user.user_name.slice(0, 1).toUpperCase() }}</router-link>
+          <el-button text circle :icon="SwitchButton" title="登出" aria-label="登出" @click="handleLogout" />
+        </template>
       </div>
     </aside>
     <main class="content">
@@ -110,6 +120,7 @@ const section = computed(() => '/' + route.path.split('/')[1])
   padding: 0 10px;
 }
 .avatar {
+  text-decoration: none;
   width: 26px;
   height: 26px;
   border-radius: 50%;

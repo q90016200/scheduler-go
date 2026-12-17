@@ -1,0 +1,99 @@
+// admin 伺服器端管理工具：直接連 DB，不經過 HTTP，所以 IP 白名單、登入都擋不到它（用來建第一個管理員、救援）。
+//
+//	./admin create [--admin] <user_name>   建立使用者，密碼從終端機輸入（不會留在指令紀錄）
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/q90016200/scheduler-go/config"
+	"github.com/q90016200/scheduler-go/internal/database"
+	"github.com/q90016200/scheduler-go/internal/models"
+	"github.com/q90016200/scheduler-go/internal/services"
+	"github.com/q90016200/scheduler-go/pkg/utils"
+	"golang.org/x/term"
+	"gorm.io/gorm"
+)
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "用法：admin create [--admin] <user_name>")
+	os.Exit(2)
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+	}
+	switch os.Args[1] {
+	case "create":
+		if err := create(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "錯誤：", err)
+			os.Exit(1)
+		}
+	default:
+		usage()
+	}
+}
+
+func create(args []string) error {
+	fs := flag.NewFlagSet("create", flag.ExitOnError)
+	isAdmin := fs.Bool("admin", false, "設為管理員")
+	_ = fs.Parse(args)
+	if fs.NArg() != 1 {
+		usage()
+	}
+
+	password, err := readPassword()
+	if err != nil {
+		return err
+	}
+	req := models.CreateUserReq{UserName: fs.Arg(0), Password: password, IsAdmin: *isAdmin}
+	// 跟 API 用同一套驗證規則（密碼長度等）
+	if err := utils.MyValidator.Struct(req); err != nil {
+		return fmt.Errorf("輸入不合法（使用者名稱最多 20 字，密碼 10-72 字）：%w", err)
+	}
+
+	config.LoadConfig()
+	db, err := database.InitializeDB()
+	if err != nil {
+		return err
+	}
+	user, err := services.NewUserService(db).CreateUser(req)
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return fmt.Errorf("使用者名稱 %q 已存在", req.UserName)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Printf("已建立使用者 %s（id=%s，管理員=%v）\n", user.UserName, user.ID, user.IsAdmin)
+	return nil
+}
+
+// readPassword 終端機輸入時不回顯、要輸入兩次；從管線輸入時（非終端機）讀一行，方便自動化
+func readPassword() (string, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		var p string
+		_, err := fmt.Fscanln(os.Stdin, &p)
+		return p, err
+	}
+	fmt.Fprint(os.Stderr, "密碼：")
+	p1, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprint(os.Stderr, "再輸入一次：")
+	p2, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	if string(p1) != string(p2) {
+		return "", errors.New("兩次輸入的密碼不一樣")
+	}
+	return string(p1), nil
+}

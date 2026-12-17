@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/q90016200/scheduler-go/config"
 	"github.com/q90016200/scheduler-go/internal/app"
 	"github.com/q90016200/scheduler-go/internal/controllers"
 	"github.com/q90016200/scheduler-go/internal/middleware"
@@ -23,6 +24,9 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 	notifyController := controllers.NewNotifyController()
 	tracing := middleware.OpenTracingMiddleware()
 
+	// IP 白名單擋在最外層（網頁、API 都擋；/healthz 在 middleware 內放行）
+	r.Use(middleware.IPAllowlist(config.AppConfig.AllowedClientIPs))
+
 	// 健康檢查給容器/LB 探測用：DB 連得上才回 200。放 /api 外、不掛 tracing，避免探測洗版日誌
 	r.GET("/healthz", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
@@ -39,8 +43,22 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 	})
 
 	api := r.Group("/api")
-	api.Use(tracing)
-	taskRoutes := api.Group("/tasks")
+	api.Use(tracing, middleware.CrossOriginProtection())
+
+	// 不需登入的路由只有登入/登出
+	authRoutes := api.Group("/auth")
+	{
+		authRoutes.POST("/login", authController.LoginHandler)
+		authRoutes.POST("/logout", authController.LogoutHandler)
+	}
+
+	// 以下全部需要登入
+	authed := api.Group("")
+	authed.Use(middleware.RequireAuth(services))
+	authed.GET("/auth/me", authController.MeHandler)
+	authed.PUT("/auth/password", authController.ChangePasswordHandler)
+
+	taskRoutes := authed.Group("/tasks")
 	{
 		taskRoutes.GET("/", taskController.ListTasksHandler)
 		taskRoutes.GET("/:id", taskController.GetTaskHandler)
@@ -63,27 +81,19 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 		taskRoutes.GET("/:id/stats", execLogController.GetTaskStatsHandler)
 	}
 
-	// 用戶驗證路由
-	authRoutes := api.Group("/auth")
-	{
-		authRoutes.POST("/register", authController.RegisterHandler)
-		authRoutes.POST("/login", authController.LoginHandler)
-		authRoutes.POST("/logout", authController.LogoutHandler)
-		authRoutes.GET("/me", authController.MeHandler)
-	}
-
-	dashboardRoutes := api.Group("/dashboard")
+	dashboardRoutes := authed.Group("/dashboard")
 	{
 		dashboardRoutes.GET("/stats", execLogController.GetDashboardStatsHandler)
 	}
 
-	notifyRoutes := api.Group("/notify")
+	notifyRoutes := authed.Group("/notify")
 	{
 		notifyRoutes.GET("/config", notifyController.GetNotifyConfigHandler)
 	}
 
-	// 使用者管理路由
-	userRoutes := api.Group("/users")
+	// 使用者管理只有管理員能用
+	userRoutes := authed.Group("/users")
+	userRoutes.Use(middleware.RequireAdmin())
 	{
 		userRoutes.GET("/", userController.ListUsersHandler)
 		userRoutes.GET("/:id", userController.GetUserHandler)
