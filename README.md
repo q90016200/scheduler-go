@@ -33,10 +33,10 @@ schdule-go/
 │   │   ├── task_service.go            # 任務與群組服務
 │   │   └── task_execution_log_service.go # 任務執行紀錄服務
 │   ├── scheduler/          # cron 排程器，執行 http/rpc 任務、記錄執行結果、清除過期紀錄
-│   │   ├── cron.go              # cron.Recover 防護、每分鐘 poller、SSRF 防護的 resty client
+│   │   ├── cron.go              # cron.Recover 防護、每分鐘 poller、只能連允許目標的 resty client
 │   │   └── jobs.go
 │   ├── notify/             # 失敗通知（notify.go 分派；telegram.go / slack.go），由 jobs.go 呼叫
-│   ├── ssrf/               # 任務執行連線的 SSRF 防護（ssrf.go，見下方「安全性」）
+│   ├── ssrf/               # 任務只能連到「允許目標」清單（ssrf.go，見下方「安全性」）
 │   ├── middleware/         # 中介軟體
 │   │   ├── auth_middleware.go  # session 登入、管理員、跨站請求（CSRF）防護
 │   │   ├── ip_allowlist.go     # 來源 IP 白名單
@@ -113,7 +113,7 @@ schdule-go/
    go test ./...
    ```
 
-   涵蓋 `internal/scheduler`（cron 註冊與排程、HTTP 成功/重試判定、立即執行）、`internal/ssrf`（SSRF 連線防護）、`internal/notify`（錯誤訊息不洩漏 token）、`internal/router`（路由註冊不衝突）與 `pkg/utils`（驗證器）。排程相關程式碼可另外用 `go test -race ./internal/scheduler/...` 檢查併發安全。
+   涵蓋 `internal/scheduler`（cron 註冊與排程、HTTP 成功/重試判定、立即執行）、`internal/ssrf`（允許目標清單與連線檢查）、`internal/notify`（錯誤訊息不洩漏 token）、`internal/router`（路由註冊不衝突）與 `pkg/utils`（驗證器）。排程相關程式碼可另外用 `go test -race ./internal/scheduler/...` 檢查併發安全。
 
 ## Docker 部署
 
@@ -153,7 +153,6 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 | `ALLOWED_CLIENT_IPS` | 允許連進來的來源 IP / CIDR（逗號分隔）；網頁與 API 都擋，`/healthz` 不擋。留空 = 不限制。格式錯誤會啟動失敗。被擋時頁面會顯示伺服器看到的 IP | 空 |
 | `TRUSTED_PROXIES` | 信任的反向代理 IP / CIDR，只有它們送來的 `X-Forwarded-For` 才採用。留空 = 一律用 TCP 連線 IP（避免 header 被偽造） | 空 |
 | `EXECUTION_LOG_RETENTION_DAYS` | 任務執行紀錄保留天數，超過會被每日排程清除 | `120` |
-| `SSRF_ALLOW_PRIVATE_TARGETS` | 設 `true` 時關閉任務執行的 SSRF 防護（連 loopback/metadata 位址都放行），僅供確實需要打 loopback 的情境使用 | `false` |
 | `TIMEZONE` | 應用時區（IANA 名稱）。cron 排程、資料庫連線 `TimeZone`、日誌時間戳（`time.Local`）都以此為準，不受主機/容器本機時區影響；無效值會在啟動時 `log.Fatalf`。單一任務可在排程前加 `CRON_TZ=` 覆寫，如 `CRON_TZ=Asia/Tokyo 0 9 * * *` | `Asia/Taipei` |
 | `LOG_LEVEL` | logrus 最低輸出等級（`debug`/`info`/`warn`/`error`...） | 開發環境 `debug`，其餘 `info` |
 | `POSTGRES_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_DATABASE` | PostgreSQL 連線資訊，必填；任一項缺少會在啟動時 `log.Fatalf` | - |
@@ -217,11 +216,13 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 
 **儀表板**（`/api/dashboard`）：`GET /stats`，回傳全站統計——啟用/停用任務數、近 24 小時執行次數與成功率、近 24 小時失敗次數 Top 5 任務、目前連續失敗中的任務清單；統計口徑與 `/tasks/:id/stats` 相同（只採計 `source=cron` 且為該次觸發最終結果的紀錄），即時 SQL 聚合，不做快取。
 
+**允許目標**（`/api/allowed-targets`）：`GET /`（所有登入者可看）、`POST /`（管理員，body `{pattern, note}`；格式錯誤 400、重複 409）、`DELETE /:id`（管理員）。規則見下方「安全性」。任務的 `GET` 回應多帶 `target_allowed`（不查 DNS 的快速判斷，`false` 代表確定不在清單上）。
+
 **通知設定狀態**（`/api/notify`）：`GET /config`，回傳 `{telegram_configured, slack_configured}` 兩個布林值，只看對應的 `.env` 欄位是否已填，不回傳任何 token/密碼本身；供前端在任務表單提醒使用者「勾了某管道但 `.env` 沒設定，通知不會送出」。
 
 ## 安全性
 
-- **SSRF 防護**：`http`/`rpc` 任務執行時，連線會擋下 loopback（`127.0.0.1`）、link-local（含雲端 metadata 位址 `169.254.169.254`）與未指定位址（`0.0.0.0`），且是在實際連線當下檢查已解析出的 IP，不受 DNS rebinding 影響。**刻意不封鎖 RFC1918 私有網段**——這是內部排程工具，打內網服務是其本職功能。確實需要打 loopback 時可設定 `SSRF_ALLOW_PRIVATE_TARGETS=true`，但這會關閉整組防護，請謹慎使用。
+- **允許目標清單**：`http`/`rpc` 任務只能連到管理員在「允許目標」頁（`/api/allowed-targets`）列出的目標，**清單為空時所有任務都會被擋**。格式：`api.example.com`（只含該網域）、`*.example.com`（所有子網域，不含 example.com 本身）比對網址上的主機名稱；`10.0.5.0/24`、`10.0.5.3` 比對實際連到的 IP。雲端 metadata（`169.254.0.0/16`、`fd00:ec2::254`、`100.100.100.200`）、link-local、multicast、`0.0.0.0` **永遠禁止**，寫進清單也沒用；本機（`127.0.0.1`）只有清單用 IP 明寫才放行，網域名稱解析到本機一律擋。檢查在實際連線當下、對已解析出的 IP 進行（不受 DNS rebinding 影響），HTTP 每一次轉址都會再檢查；HTTP 不沿用連線（keep-alive 關閉），gRPC 快取連線在清單變動後會重連，所以移出清單立即生效。建立/修改任務時也會先檢查一次，不在清單上回 400。
 - **登入**：伺服器端 session（登出、停用帳號立即生效），沒有公開註冊。所有帳號強制兩步驟驗證（TOTP），金鑰以 AES-GCM 加密後存放（金鑰由 `APP_SECRET` 經 HKDF 推導），備用碼只存 SHA-256。會改資料的請求用標準庫 `http.CrossOriginProtection` 擋跨站請求（CSRF）。
 - **來源 IP 白名單**：`ALLOWED_CLIENT_IPS`（見環境變數）。被鎖在外面時，清空該變數或加上正確 IP 後重啟即可；`./admin` 直接連資料庫，不受白名單影響。
 

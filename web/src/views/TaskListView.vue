@@ -151,6 +151,9 @@ async function handleSubmit(payload: TaskWriteDTO) {
         <el-table-column prop="name" label="名稱" sortable="custom" min-width="200">
           <template #default="{ row }">
             <TaskName :id="row.id" :name="row.name" :group="row.group?.name" :duplicate="duplicateNames.has(row.name)" />
+            <el-tooltip v-if="row.target_allowed === false" content="Endpoint 不在允許目標清單上，執行會失敗">
+              <el-tag type="danger" size="small">目標未允許</el-tag>
+            </el-tooltip>
           </template>
         </el-table-column>
         <el-table-column label="類型 / 方法" min-width="170">

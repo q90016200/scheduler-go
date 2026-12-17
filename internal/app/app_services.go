@@ -12,6 +12,7 @@ type AppServices struct {
 	TaskExecutionLogService *services.TaskExecutionLogService
 	UserService             *services.UserService
 	MFAService              *services.MFAService
+	AllowedTargetService    *services.AllowedTargetService
 }
 
 func NewAppServices(db *gorm.DB, cronScheduler *scheduler.CronScheduler) *AppServices {
@@ -21,5 +22,6 @@ func NewAppServices(db *gorm.DB, cronScheduler *scheduler.CronScheduler) *AppSer
 		TaskExecutionLogService: services.NewTaskExecutionLogService(db),
 		UserService:             services.NewUserService(db),
 		MFAService:              services.NewMFAService(db),
+		AllowedTargetService:    services.NewAllowedTargetService(db),
 	}
 }

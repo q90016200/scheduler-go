@@ -22,6 +22,7 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 	execLogController := controllers.NewTaskExecutionLogController(services)
 	userController := controllers.NewUserController(services)
 	notifyController := controllers.NewNotifyController()
+	targetController := controllers.NewAllowedTargetController(services)
 	tracing := middleware.OpenTracingMiddleware()
 
 	// IP 白名單擋在最外層（網頁、API 都擋；/healthz 在 middleware 內放行）
@@ -99,6 +100,14 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 	notifyRoutes := authed.Group("/notify")
 	{
 		notifyRoutes.GET("/config", notifyController.GetNotifyConfigHandler)
+	}
+
+	// 允許目標清單：大家都能看，只有管理員能改
+	targetRoutes := authed.Group("/allowed-targets")
+	{
+		targetRoutes.GET("/", targetController.ListHandler)
+		targetRoutes.POST("/", middleware.RequireAdmin(), targetController.CreateHandler)
+		targetRoutes.DELETE("/:id", middleware.RequireAdmin(), targetController.DeleteHandler)
 	}
 
 	// 使用者管理只有管理員能用

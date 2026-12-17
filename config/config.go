@@ -21,7 +21,6 @@ type Config struct {
 	AllowedClientIPs          []netip.Prefix // 空 = 不限制來源 IP
 	TrustedProxies            []string       // 空 = 不信任任何代理的 X-Forwarded-For
 	ExecutionLogRetentionDays int
-	SSRFAllowPrivateTargets   bool
 	LogLevel                  string
 	NotifyConfig              NotifyConfig
 }
@@ -123,7 +122,6 @@ func LoadConfig() {
 		AllowedClientIPs:          allowedClientIPs,
 		TrustedProxies:            trustedProxyStrs,
 		ExecutionLogRetentionDays: executionLogRetentionDays,
-		SSRFAllowPrivateTargets:   viper.GetBool("SSRF_ALLOW_PRIVATE_TARGETS"),
 		LogLevel:                  viper.GetString("LOG_LEVEL"),
 		NotifyConfig: NotifyConfig{
 			TelegramBotToken: viper.GetString("TELEGRAM_BOT_TOKEN"),

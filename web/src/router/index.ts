@@ -30,6 +30,7 @@ const routes = [
     props: true,
   },
   { path: '/users', name: 'users', component: () => import('../views/UserListView.vue'), meta: { admin: true } },
+  { path: '/allowed-targets', name: 'allowed-targets', component: () => import('../views/AllowedTargetsView.vue') },
   { path: '/account', name: 'account', component: () => import('../views/AccountView.vue') },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('../views/NotFoundView.vue'), meta: { public: true } },
 ]

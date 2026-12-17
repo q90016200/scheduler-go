@@ -73,7 +73,8 @@ useAutoRefresh(load, 30000)
         <span class="mono">{{ task.schedule }}</span>
         <span class="muted">　{{ describeCron(task.schedule) }}</span>
       </el-descriptions-item>
-      <el-descriptions-item label="Endpoint" :span="2"><span class="mono">{{ task.endpoint }}</span></el-descriptions-item>
+      <el-descriptions-item label="Endpoint" :span="2"><span class="mono">{{ task.endpoint }}</span>
+        <el-tag v-if="task.target_allowed === false" type="danger" size="small" style="margin-left: 8px">不在允許目標清單上，執行會失敗</el-tag></el-descriptions-item>
       <el-descriptions-item label="描述" :span="2">{{ task.description || '-' }}</el-descriptions-item>
       <el-descriptions-item label="Payload" :span="2">
         <pre>{{ task.payload || '-' }}</pre>

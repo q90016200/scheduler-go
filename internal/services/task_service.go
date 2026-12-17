@@ -1,9 +1,11 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/scheduler"
+	"github.com/q90016200/scheduler-go/internal/ssrf"
 	"github.com/q90016200/scheduler-go/pkg/logger"
 	"github.com/rs/xid"
 	"gorm.io/gorm"
@@ -106,6 +108,8 @@ func (s *TaskService) decorateNextRunAt(tasks []models.Task) {
 	}
 	nexts := scheduler.NextRunAts(s.cronScheduler, ids)
 	for i := range tasks {
+		host, err := ssrf.TargetHost(tasks[i].Type, tasks[i].Endpoint)
+		tasks[i].TargetAllowed = err == nil && ssrf.LikelyAllowed(host)
 		if next, ok := nexts[tasks[i].ID]; ok {
 			unix := next.Unix()
 			tasks[i].NextRunAt = &unix
@@ -147,7 +151,22 @@ func taskFromReq(id string, input models.CreateTaskReq) *models.Task {
 	return task
 }
 
+// checkTaskTarget 建立/修改任務時先確認 endpoint 在允許清單上；真正的關卡在連線時（internal/ssrf）
+func checkTaskTarget(ctx context.Context, taskType, endpoint string) error {
+	host, err := ssrf.TargetHost(taskType, endpoint)
+	if err == nil {
+		err = ssrf.CheckTarget(ctx, host)
+	}
+	if err != nil {
+		return targetError{err}
+	}
+	return nil
+}
+
 func (s *TaskService) CreateTask(input models.CreateTaskReq) (*models.Task, error) {
+	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint); err != nil {
+		return nil, err
+	}
 	task := taskFromReq(xid.New().String(), input)
 	task.CreatedBy = input.UserId
 
@@ -175,6 +194,9 @@ var taskUpdatableColumns = []string{
 }
 
 func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq) (*models.Task, error) {
+	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint); err != nil {
+		return nil, err
+	}
 	task := taskFromReq(id, input)
 
 	// status 省略（空字串）時不更新該欄、沿用 DB 現值；否則 Select 會把 "" 寫進去，接著 SyncTask 取消排程

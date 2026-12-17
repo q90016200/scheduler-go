@@ -2,46 +2,138 @@ package ssrf
 
 import (
 	"context"
-	"net"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
 	"testing"
-
-	"github.com/q90016200/scheduler-go/config"
 )
 
-func TestIsBlockedSSRFTarget(t *testing.T) {
-	blocked := []string{"127.0.0.1", "169.254.169.254", "0.0.0.0", "::1", "fe80::1"}
-	for _, ip := range blocked {
-		if !isBlockedSSRFTarget(net.ParseIP(ip)) {
-			t.Errorf("expected %s to be blocked", ip)
-		}
+func mustSet(t *testing.T, patterns ...string) {
+	t.Helper()
+	if err := SetAllowlist(patterns); err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = SetAllowlist(nil) })
+}
 
-	allowed := []string{"10.0.0.1", "192.168.1.1", "8.8.8.8", "172.16.0.1"}
-	for _, ip := range allowed {
-		if isBlockedSSRFTarget(net.ParseIP(ip)) {
-			t.Errorf("expected %s (private/public, non-loopback) to be allowed", ip)
+func TestPolicyCheck(t *testing.T) {
+	mustSet(t, "api.example.com", "*.internal.example", "10.0.5.0/24", "127.0.0.1")
+	p := current.Load()
+
+	cases := []struct {
+		host, ip string
+		ok       bool
+	}{
+		{"api.example.com", "93.184.216.34", true},           // 網域完全符合
+		{"API.Example.com.", "93.184.216.34", true},          // 大小寫、結尾的點不影響
+		{"x.api.example.com", "93.184.216.34", false},        // 沒寫 *. 就不含子網域
+		{"a.b.internal.example", "10.9.9.9", true},           // *. 含多層子網域
+		{"internal.example", "10.9.9.9", false},              // *.foo 不含 foo 本身
+		{"whatever.test", "10.0.5.7", true},                  // IP 規則比對實際 IP
+		{"whatever.test", "10.0.6.7", false},                 // 不在清單
+		{"127.0.0.1", "127.0.0.1", true},                     // 本機用 IP 明寫了
+		{"api.example.com", "127.0.0.2", false},              // 網域對了但解析到本機（沒明寫的 IP）→ 擋
+		{"api.example.com", "169.254.169.254", false},        // metadata 永遠擋
+		{"api.example.com", "100.100.100.200", false},        // 阿里雲 metadata
+		{"api.example.com", "fd00:ec2::254", false},          // AWS IPv6 metadata
+		{"api.example.com", "0.0.0.0", false},                // 未指定位址
+		{"api.example.com", "::ffff:169.254.169.254", false}, // IPv4-mapped 也擋
+	}
+	for _, c := range cases {
+		err := p.check(c.host, netip.MustParseAddr(c.ip))
+		if (err == nil) != c.ok {
+			t.Errorf("check(%s, %s) = %v, want ok=%v", c.host, c.ip, err, c.ok)
 		}
 	}
 }
 
-func TestSafeDialContextBlocksLoopback(t *testing.T) {
-	config.AppConfig.SSRFAllowPrivateTargets = false
-	_, err := SafeDialContext(context.Background(), "tcp", "127.0.0.1:80")
-	if err == nil {
-		t.Fatal("expected loopback dial to be blocked")
+func TestEmptyAllowlistBlocksEverything(t *testing.T) {
+	mustSet(t)
+	if err := current.Load().check("api.example.com", netip.MustParseAddr("93.184.216.34")); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("清單為空應該全部擋：%v", err)
 	}
 }
 
-func TestSafeDialContextAllowFlagBypasses(t *testing.T) {
-	config.AppConfig.SSRFAllowPrivateTargets = true
-	defer func() { config.AppConfig.SSRFAllowPrivateTargets = false }()
-
-	// 允許旗標開啟時不應在 Control 階段擋下，錯誤（若有）只會來自實際 connect 失敗
-	conn, err := SafeDialContext(context.Background(), "tcp", "127.0.0.1:1")
-	if conn != nil {
-		conn.Close()
+func TestNormalizePattern(t *testing.T) {
+	good := map[string]string{
+		" API.Example.com. ": "api.example.com",
+		"*.Foo.com":          "*.foo.com",
+		"10.0.5.9/24":        "10.0.5.0/24",
+		"10.0.5.9":           "10.0.5.9/32",
+		"::1":                "::1/128",
 	}
-	if err != nil && err.Error() == "blocked SSRF target: 127.0.0.1" {
-		t.Fatal("expected SSRFAllowPrivateTargets=true to bypass the block")
+	for in, want := range good {
+		got, err := NormalizePattern(in)
+		if err != nil || got != want {
+			t.Errorf("NormalizePattern(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "*", "http://foo.com", "foo.com:80", "foo.*.com", "10.0.0.0/99", "-bad.com", "a b.com"} {
+		if _, err := NormalizePattern(bad); err == nil {
+			t.Errorf("NormalizePattern(%q) 應該失敗", bad)
+		}
+	}
+}
+
+func TestTargetHost(t *testing.T) {
+	good := []struct{ typ, endpoint, host string }{
+		{"http", "https://api.example.com/path?x=1", "api.example.com"},
+		{"http", "http://10.0.0.1:8080/", "10.0.0.1"},
+		{"rpc", "grpc.internal:50051", "grpc.internal"},
+		{"rpc", "dns:///grpc.internal:50051", "grpc.internal"},
+	}
+	for _, c := range good {
+		if h, err := TargetHost(c.typ, c.endpoint); err != nil || h != c.host {
+			t.Errorf("TargetHost(%s, %s) = %q, %v", c.typ, c.endpoint, h, err)
+		}
+	}
+	for _, c := range [][2]string{{"http", "ftp://x.com"}, {"http", "x.com"}, {"rpc", "unix:///tmp/sock"}, {"rpc", "passthrough:///x:1"}, {"rpc", "nohost"}} {
+		if _, err := TargetHost(c[0], c[1]); err == nil {
+			t.Errorf("TargetHost(%s, %s) 應該失敗", c[0], c[1])
+		}
+	}
+}
+
+// 真的撥號：清單上的本機 IP 可以連，不在清單上的擋在 connect 之前
+func TestDialContext(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	mustSet(t)
+	if _, err := DialContext(context.Background(), "tcp", addr); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("不在清單上應該被擋：%v", err)
+	}
+
+	mustSet(t, "127.0.0.1")
+	conn, err := DialContext(context.Background(), "tcp", addr)
+	if err != nil {
+		t.Fatalf("清單上的 IP 應該可以連：%v", err)
+	}
+	conn.Close()
+
+	// gRPC 路徑：撥號拿到的是 IP，但規則看 endpoint 上的主機名稱
+	mustSet(t, "grpc.example")
+	if _, err := DialerFor("grpc.example")(context.Background(), addr); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("網域對但解析到本機應該被擋：%v", err)
+	}
+}
+
+func TestCheckTargetIPLiteral(t *testing.T) {
+	mustSet(t, "10.0.0.0/8")
+	if err := CheckTarget(context.Background(), "10.1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTarget(context.Background(), "192.168.1.1"); err == nil {
+		t.Fatal("應該被擋")
+	}
+	if !LikelyAllowed("some.host") { // 有 IP 規則時，不查 DNS 就無法確定，列表上不標記
+		t.Fatal("LikelyAllowed 應該是 true")
+	}
+	mustSet(t, "api.example.com")
+	if LikelyAllowed("other.example.com") {
+		t.Fatal("確定不在清單上應該是 false")
 	}
 }

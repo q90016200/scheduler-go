@@ -139,6 +139,7 @@ defineExpose({ handleSubmit })
         v-model="form.endpoint"
         :placeholder="form.type === 'http' ? 'https://example.com/api/...' : 'host:port'"
       />
+      <div class="field-hint">只能填 <router-link to="/allowed-targets" target="_blank">允許目標</router-link> 清單上的主機。</div>
     </el-form-item>
     <el-form-item label="Method" prop="method">
       <el-select v-if="form.type === 'http'" v-model="form.method">
@@ -191,6 +192,11 @@ defineExpose({ handleSubmit })
 </template>
 
 <style scoped>
+.field-hint {
+  width: 100%;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
 .header-row {
   display: flex;
   gap: 8px;

@@ -21,6 +21,14 @@ export interface User {
   is_admin: boolean
 }
 
+export interface AllowedTarget {
+  id: number
+  pattern: string
+  note: string
+  created_by: string
+  created_at: number
+}
+
 export type MfaState = 'ok' | 'need_mfa' | 'need_enroll'
 
 // /auth/me 與登入的回應：使用者 + 這個 session 的兩步驟驗證狀態
@@ -84,6 +92,7 @@ export interface Task {
   notify_slack: boolean
   consecutive_failures: number
   next_run_at?: number | null
+  target_allowed?: boolean
 }
 
 export type TaskWriteDTO = {

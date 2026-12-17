@@ -35,7 +35,9 @@ type Task struct {
 	NotifySlack         bool   `json:"notify_slack" gorm:"column:notify_slack;default:false"`
 	ConsecutiveFailures int    `json:"consecutive_failures" gorm:"column:consecutive_failures;default:0"` // 只計 cron 來源的最終失敗；成功或發過通知後清零；跨重啟/停用重啟都保留
 
-	NextRunAt *int64 `json:"next_run_at,omitempty" gorm:"-"` // unix 秒，由 service 層從 cron entry 裝飾，只有已排程且 active 的任務才有值
+	// TargetAllowed endpoint 是否在允許目標清單上（列表顯示用的快速判斷，不查 DNS；真正的關卡在連線時）
+	TargetAllowed bool   `json:"target_allowed" gorm:"-"`
+	NextRunAt     *int64 `json:"next_run_at,omitempty" gorm:"-"` // unix 秒，由 service 層從 cron entry 裝飾，只有已排程且 active 的任務才有值
 }
 
 // TaskGroup 群組表 (task_groups)

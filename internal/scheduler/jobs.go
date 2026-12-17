@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -412,14 +411,27 @@ func (cs *CronScheduler) rpcConn(endpoint string) (*grpc.ClientConn, error) {
 	if cs.rpcClosed {
 		return nil, ErrSchedulerClosed
 	}
+	// 允許清單改過：快取的連線不會重新撥號，也就不會再檢查，全部關掉重連。
+	// 正在用舊連線的呼叫會失敗一次（清單很少改，可以接受）
+	if g := ssrf.Generation(); g != cs.rpcPolicyGen {
+		for _, c := range cs.rpcConns {
+			_ = c.Close()
+		}
+		clear(cs.rpcConns)
+		clear(cs.rpcMethods)
+		cs.rpcPolicyGen = g
+	}
 	if conn, ok := cs.rpcConns[endpoint]; ok {
 		return conn, nil
 	}
+	// gRPC 自己解析 DNS，撥號時只拿得到 IP；先記下 endpoint 上的主機名稱，網域規則才比對得到
+	host, err := ssrf.TargetHost("rpc", endpoint)
+	if err != nil {
+		return nil, err
+	}
 	conn, err := grpc.NewClient(endpoint,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
-			return ssrf.SafeDialContext(ctx, "tcp", addr)
-		}),
+		grpc.WithContextDialer(ssrf.DialerFor(host)),
 	)
 	if err != nil {
 		return nil, err

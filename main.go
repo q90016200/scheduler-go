@@ -39,6 +39,11 @@ func main() {
 	// 初始化 AppServices
 	services := app.NewAppServices(db, cronScheduler)
 
+	// 允許目標清單要在排程器開始跑之前載入，不然啟動當下的任務全部會被擋
+	if err := services.AllowedTargetService.Reload(); err != nil {
+		log.Fatalf("載入允許目標清單失敗: %v", err)
+	}
+
 	// 初始化 Gin 引擎 & 註冊路由
 	if !config.AppConfig.IsDevelopment() {
 		gin.SetMode(gin.ReleaseMode)

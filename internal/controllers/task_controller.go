@@ -9,6 +9,7 @@ import (
 	"github.com/q90016200/scheduler-go/internal/app"
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/scheduler"
+	"github.com/q90016200/scheduler-go/internal/services"
 	"github.com/q90016200/scheduler-go/pkg/logger"
 	"github.com/q90016200/scheduler-go/pkg/response"
 	"github.com/q90016200/scheduler-go/pkg/utils"
@@ -70,6 +71,10 @@ func (ctrl *TaskController) CreateTaskHandler(c *gin.Context) {
 	}
 
 	task, err := ctrl.services.TaskServices.CreateTask(req)
+	if errors.Is(err, services.ErrInvalidTarget) {
+		response.Fail(c, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
 	if err != nil {
 		failInternal(c, err, "建立任務失敗")
 		return
@@ -88,6 +93,10 @@ func (ctrl *TaskController) UpdateTaskHandler(c *gin.Context) {
 	}
 
 	task, err := ctrl.services.TaskServices.UpdateTask(c.Param("id"), req)
+	if errors.Is(err, services.ErrInvalidTarget) {
+		response.Fail(c, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
 	if err != nil {
 		failErr(c, err, "任務不存在", "更新任務失敗")
 		return

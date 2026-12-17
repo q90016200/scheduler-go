@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Folder, Histogram, List, Odometer, SwitchButton, User } from '@element-plus/icons-vue'
+import { Connection, Folder, Histogram, List, Odometer, SwitchButton, User } from '@element-plus/icons-vue'
 import { useAuthStore } from './stores/auth'
 import { autoRefreshEnabled } from './composables/useAutoRefresh'
 
@@ -15,6 +15,7 @@ const nav = computed(() => [
   { to: '/tasks', label: '任務', icon: List },
   { to: '/groups', label: '任務群組', icon: Folder },
   { to: '/executions', label: '執行紀錄', icon: Histogram },
+  { to: '/allowed-targets', label: '允許目標', icon: Connection },
   ...(auth.isAdmin ? [{ to: '/users', label: '使用者', icon: User }] : []),
 ])
 

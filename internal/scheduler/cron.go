@@ -40,6 +40,7 @@ type CronScheduler struct {
 	rpcConns         map[string]*grpc.ClientConn       // endpoint 對應的 gRPC 連線快取
 	rpcMethods       map[string]*desc.MethodDescriptor // endpoint+"|"+method 對應的 MethodDescriptor 快取
 	rpcClosed        bool                              // Stop 之後為 true，不再建立新連線
+	rpcPolicyGen     uint64                            // 建立目前這批 gRPC 連線時的允許清單版本（ssrf.Generation）
 }
 
 func NewCronScheduler(db *gorm.DB) *CronScheduler {
@@ -60,10 +61,11 @@ func NewCronScheduler(db *gorm.DB) *CronScheduler {
 	}
 }
 
-// newSSRFGuardedRestyClient 建立一個限制連線目標的 resty client，避免無 auth 的 http 任務
-// 被當作 SSRF 跳板探測 loopback / link-local / metadata 位址（見 internal/ssrf.SafeDialContext）
+// newSSRFGuardedRestyClient 建立一個只能連到允許目標的 resty client（見 internal/ssrf）。
+// 關掉 keep-alive：檢查發生在撥號時，沿用舊連線就不會再檢查，目標被移出清單後還能繼續連。
+// ponytail: 每次請求都重新連線（含 TLS 握手）；排程任務的量用不到連線池，量大時改成清單變動時關掉閒置連線
 func newSSRFGuardedRestyClient() *resty.Client {
-	transport := &http.Transport{DialContext: ssrf.SafeDialContext}
+	transport := &http.Transport{DialContext: ssrf.DialContext, DisableKeepAlives: true}
 	// 不在 client 上設 timeout：逾時由每次嘗試的 context（task.TimeoutSeconds）決定，
 	// 否則 http.Client.Timeout 會先截斷超過 10 秒的任務
 	return resty.New().SetTransport(transport)
