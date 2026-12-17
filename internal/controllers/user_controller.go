@@ -139,3 +139,21 @@ func (ctrl *UserController) DeleteUserHandler(c *gin.Context) {
 
 	response.Success(c, gin.H{}, "使用者已刪除")
 }
+
+// ResetMFAHandler 使用者手機掉了、備用碼也沒了：清掉他的 2FA 與所有 session，下次登入要重新綁定。
+// 不能重設自己的（自己要換手機走「帳號設定 → 重新綁定」，需要密碼 + 驗證碼）
+func (ctrl *UserController) ResetMFAHandler(c *gin.Context) {
+	if isSelf(c) {
+		response.Fail(c, http.StatusBadRequest, "不能重設自己的兩步驟驗證，請到「帳號設定」重新綁定", nil)
+		return
+	}
+	if _, err := ctrl.services.UserService.GetUser(c.Param("id")); err != nil {
+		failErr(c, err, "使用者不存在", "重設兩步驟驗證失敗")
+		return
+	}
+	if err := ctrl.services.MFAService.Reset(c.Param("id")); err != nil {
+		failInternal(c, err, "重設兩步驟驗證失敗")
+		return
+	}
+	response.Success(c, gin.H{}, "已重設，該使用者下次登入時要重新綁定")
+}

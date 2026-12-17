@@ -2,7 +2,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 
 const routes = [
-  { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { public: true } },
+  { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { public: true, bare: true } },
+  { path: '/mfa/setup', name: 'mfa-setup', component: () => import('../views/MfaSetupView.vue'), meta: { bare: true } },
   { path: '/', redirect: '/dashboard' },
   { path: '/dashboard', name: 'dashboard', component: () => import('../views/DashboardView.vue') },
   { path: '/tasks', name: 'tasks', component: () => import('../views/TaskListView.vue') },
@@ -38,14 +39,17 @@ const router = createRouter({
   routes,
 })
 
-// 沒登入一律導到 /login（帶 redirect 回來）；管理員頁面非管理員導回首頁。真正的權限檢查在後端
+// 沒登入一律導到 /login（帶 redirect 回來）；還沒綁 2FA 只能去 /mfa/setup；管理員頁面非管理員導回首頁。
+// 真正的權限檢查在後端，這裡只是讓畫面走對地方
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
   if (!auth.checked) await auth.fetchMe()
+  if (auth.mfaState === 'need_enroll') return to.name === 'mfa-setup' ? true : { name: 'mfa-setup' }
   if (to.meta.public) {
     return to.name === 'login' && auth.isLoggedIn ? '/' : true
   }
   if (!auth.isLoggedIn) return { name: 'login', query: { redirect: to.fullPath } }
+  if (to.name === 'mfa-setup') return '/'
   if (to.meta.admin && !auth.isAdmin) return '/'
   return true
 })

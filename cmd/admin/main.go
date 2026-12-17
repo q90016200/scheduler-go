@@ -1,6 +1,7 @@
 // admin 伺服器端管理工具：直接連 DB，不經過 HTTP，所以 IP 白名單、登入都擋不到它（用來建第一個管理員、救援）。
 //
 //	./admin create [--admin] <user_name>   建立使用者，密碼從終端機輸入（不會留在指令紀錄）
+//	./admin reset-mfa <user_name>          清掉該使用者的兩步驟驗證與所有登入，下次登入要重新綁定（手機掉了的救援）
 package main
 
 import (
@@ -19,7 +20,7 @@ import (
 )
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "用法：admin create [--admin] <user_name>")
+	fmt.Fprintln(os.Stderr, "用法：\n  admin create [--admin] <user_name>\n  admin reset-mfa <user_name>")
 	os.Exit(2)
 }
 
@@ -27,14 +28,18 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
+	var err error
 	switch os.Args[1] {
 	case "create":
-		if err := create(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "錯誤：", err)
-			os.Exit(1)
-		}
+		err = create(os.Args[2:])
+	case "reset-mfa":
+		err = resetMFA(os.Args[2:])
 	default:
 		usage()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "錯誤：", err)
+		os.Exit(1)
 	}
 }
 
@@ -56,8 +61,7 @@ func create(args []string) error {
 		return fmt.Errorf("輸入不合法（使用者名稱最多 20 字，密碼 10-72 字）：%w", err)
 	}
 
-	config.LoadConfig()
-	db, err := database.InitializeDB()
+	db, err := openDB()
 	if err != nil {
 		return err
 	}
@@ -70,6 +74,33 @@ func create(args []string) error {
 	}
 	fmt.Printf("已建立使用者 %s（id=%s，管理員=%v）\n", user.UserName, user.ID, user.IsAdmin)
 	return nil
+}
+
+func resetMFA(args []string) error {
+	if len(args) != 1 {
+		usage()
+	}
+	db, err := openDB()
+	if err != nil {
+		return err
+	}
+	var user models.User
+	if err := db.First(&user, "user_name = ?", args[0]).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("找不到使用者 %q", args[0])
+		}
+		return err
+	}
+	if err := services.NewMFAService(db).Reset(user.ID); err != nil {
+		return err
+	}
+	fmt.Printf("已重設 %s 的兩步驟驗證，下次登入時要重新綁定\n", user.UserName)
+	return nil
+}
+
+func openDB() (*gorm.DB, error) {
+	config.LoadConfig()
+	return database.InitializeDB()
 }
 
 // readPassword 終端機輸入時不回顯、要輸入兩次；從管線輸入時（非終端機）讀一行，方便自動化

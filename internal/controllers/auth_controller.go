@@ -46,10 +46,27 @@ func (ctrl *AuthController) LoginHandler(c *gin.Context) {
 		return
 	}
 
-	if !ctrl.startSession(c, user.ID) {
+	// 密碼對了只是第一關：已綁 2FA 的要輸入驗證碼，沒綁的要先去綁（強制）
+	hasTOTP, err := ctrl.services.MFAService.HasTOTP(user.ID)
+	if err != nil {
+		failInternal(c, err, "登入失敗")
 		return
 	}
-	response.Success(c, user, "登入成功")
+	state := models.MFA_NEED_ENROLL
+	if hasTOTP {
+		state = models.MFA_NEED_VERIFY
+	}
+	if !ctrl.startSession(c, user.ID, state) {
+		return
+	}
+	response.Success(c, meResp{User: user, MFAState: state}, "密碼正確，請完成兩步驟驗證")
+}
+
+// meResp /auth/me 與登入的回應：使用者資料攤平，再加上 session 的兩步驟驗證狀態
+type meResp struct {
+	*models.User
+	MFAState          string `json:"mfa_state"`
+	RecoveryCodesLeft *int64 `json:"recovery_codes_left,omitempty"`
 }
 
 func (ctrl *AuthController) LogoutHandler(c *gin.Context) {
@@ -63,9 +80,159 @@ func (ctrl *AuthController) LogoutHandler(c *gin.Context) {
 	response.Success(c, gin.H{}, "登出成功")
 }
 
-// MeHandler 取得目前登入使用者（含 is_admin，前端靠它決定要不要顯示管理功能）
+// MeHandler 取得目前使用者（含 is_admin 與 mfa_state；前端靠它決定要導去哪裡、顯示哪些功能）。
+// 掛在 RequireSession 下，兩步驟驗證還沒過也能呼叫
 func (ctrl *AuthController) MeHandler(c *gin.Context) {
-	response.Success(c, middleware.CurrentUser(c), "成功")
+	sess := middleware.CurrentSession(c)
+	resp := meResp{User: &sess.User, MFAState: sess.MFAState}
+	if sess.MFAState == models.MFA_OK {
+		n, err := ctrl.services.MFAService.RecoveryCodesLeft(sess.UserID)
+		if err != nil {
+			failInternal(c, err, "取得使用者失敗")
+			return
+		}
+		resp.RecoveryCodesLeft = &n
+	}
+	response.Success(c, resp, "成功")
+}
+
+// MFAVerifyHandler 已綁定 2FA 的使用者輸入驗證碼（或備用碼），成功就換成完整登入的新 session
+func (ctrl *AuthController) MFAVerifyHandler(c *gin.Context) {
+	sess := middleware.CurrentSession(c)
+	if sess.MFAState != models.MFA_NEED_VERIFY {
+		response.Fail(c, http.StatusConflict, "目前不需要輸入驗證碼", nil)
+		return
+	}
+	var req models.MFACodeReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	if !ctrl.checkMFA(c, sess, req.Code) {
+		return
+	}
+	ctrl.services.AuthService.LoginCompleted(sess.User.UserName, c.ClientIP())
+	if !ctrl.rotateSession(c, sess.UserID, models.MFA_OK) {
+		return
+	}
+	response.Success(c, meResp{User: &sess.User, MFAState: models.MFA_OK}, "登入成功")
+}
+
+// MFAEnrollStartHandler 產生新的 TOTP secret（QR code）。
+// 第一次綁定（need_enroll）直接開始；已登入的人要換手機重新綁定，要再輸入一次密碼 + 目前的驗證碼
+func (ctrl *AuthController) MFAEnrollStartHandler(c *gin.Context) {
+	sess := middleware.CurrentSession(c)
+	switch sess.MFAState {
+	case models.MFA_NEED_ENROLL:
+	case models.MFA_OK:
+		if !ctrl.reauth(c, sess) {
+			return
+		}
+	default:
+		response.Fail(c, http.StatusConflict, "請先完成兩步驟驗證", nil)
+		return
+	}
+	info, err := ctrl.services.MFAService.StartEnroll(sess)
+	if err != nil {
+		failInternal(c, err, "無法產生驗證器設定")
+		return
+	}
+	response.Success(c, info, "請用驗證器 App 掃描 QR code")
+}
+
+// MFAEnrollConfirmHandler 輸入一次驗證碼確認綁定，回傳備用碼（只顯示這一次）。
+// 第一次綁定的 session 會換成完整登入
+func (ctrl *AuthController) MFAEnrollConfirmHandler(c *gin.Context) {
+	sess := middleware.CurrentSession(c)
+	if sess.MFAState != models.MFA_NEED_ENROLL && sess.MFAState != models.MFA_OK {
+		response.Fail(c, http.StatusConflict, "請先完成兩步驟驗證", nil)
+		return
+	}
+	var req models.MFACodeReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	if ctrl.services.AuthService.MFALocked(sess.User.UserName, c.ClientIP()) {
+		response.Fail(c, http.StatusTooManyRequests, "嘗試次數過多，請 15 分鐘後再試", nil)
+		return
+	}
+	codes, err := ctrl.services.MFAService.ConfirmEnroll(sess, req.Code)
+	if errors.Is(err, services.ErrInvalidMFACode) {
+		ctrl.services.AuthService.MFAFailed(sess.User.UserName, c.ClientIP())
+		response.Fail(c, http.StatusBadRequest, "驗證碼錯誤，請確認手機時間正確，或重新掃描 QR code", nil)
+		return
+	}
+	if err != nil {
+		failInternal(c, err, "綁定失敗")
+		return
+	}
+	if sess.MFAState == models.MFA_NEED_ENROLL {
+		ctrl.services.AuthService.LoginCompleted(sess.User.UserName, c.ClientIP())
+		if !ctrl.rotateSession(c, sess.UserID, models.MFA_OK) {
+			return
+		}
+	}
+	response.Success(c, gin.H{"recovery_codes": codes}, "兩步驟驗證已綁定")
+}
+
+// RecoveryCodesHandler 重新產生備用碼（舊的全部作廢），要再輸入一次密碼 + 驗證碼
+func (ctrl *AuthController) RecoveryCodesHandler(c *gin.Context) {
+	sess := middleware.CurrentSession(c)
+	if !ctrl.reauth(c, sess) {
+		return
+	}
+	codes, err := ctrl.services.MFAService.RegenerateRecoveryCodes(sess.UserID)
+	if err != nil {
+		failInternal(c, err, "產生備用碼失敗")
+		return
+	}
+	response.Success(c, gin.H{"recovery_codes": codes}, "已產生新的備用碼")
+}
+
+// reauth 讀 body 的 {password, code} 再確認一次身分；失敗時已寫好回應，回傳 false
+func (ctrl *AuthController) reauth(c *gin.Context, sess *models.Session) bool {
+	var req models.ReauthReq
+	if !bindJSON(c, &req) {
+		return false
+	}
+	err := ctrl.services.AuthService.VerifyPassword(sess.User.UserName, req.Password, c.ClientIP())
+	switch {
+	case errors.Is(err, services.ErrLoginLocked):
+		response.Fail(c, http.StatusTooManyRequests, "嘗試次數過多，請 15 分鐘後再試", nil)
+		return false
+	case errors.Is(err, services.ErrInvalidCredentials):
+		response.Fail(c, http.StatusBadRequest, "密碼錯誤", nil)
+		return false
+	case err != nil:
+		failInternal(c, err, "驗證失敗")
+		return false
+	}
+	return ctrl.checkMFA(c, sess, req.Code)
+}
+
+// checkMFA 驗證 TOTP 或備用碼；錯誤次數跟密碼錯誤共用「帳號 + IP」額度，鎖住時把這個 session 也刪掉
+func (ctrl *AuthController) checkMFA(c *gin.Context, sess *models.Session, code string) bool {
+	auth, ip := ctrl.services.AuthService, c.ClientIP()
+	if auth.MFALocked(sess.User.UserName, ip) {
+		response.Fail(c, http.StatusTooManyRequests, "嘗試次數過多，請 15 分鐘後再試", nil)
+		return false
+	}
+	err := ctrl.services.MFAService.Verify(sess.UserID, code)
+	if errors.Is(err, services.ErrInvalidMFACode) {
+		if auth.MFAFailed(sess.User.UserName, ip) {
+			if sess.MFAState != models.MFA_OK {
+				_ = auth.DeleteSessionByID(sess.ID)
+			}
+			response.Fail(c, http.StatusTooManyRequests, "嘗試次數過多，請 15 分鐘後重新登入", nil)
+			return false
+		}
+		response.Fail(c, http.StatusBadRequest, "驗證碼錯誤", nil)
+		return false
+	}
+	if err != nil {
+		failInternal(c, err, "驗證失敗")
+		return false
+	}
+	return true
 }
 
 // ChangePasswordHandler 改自己的密碼：要舊密碼；成功後其他裝置全部登出，這個裝置換一個新 session
@@ -75,8 +242,10 @@ func (ctrl *AuthController) ChangePasswordHandler(c *gin.Context) {
 		return
 	}
 	user := middleware.CurrentUser(c)
-	if err := ctrl.services.AuthService.ChangeOwnPassword(user, req.OldPassword, req.NewPassword); err != nil {
+	if err := ctrl.services.AuthService.ChangeOwnPassword(user, req.OldPassword, req.NewPassword, c.ClientIP()); err != nil {
 		switch {
+		case errors.Is(err, services.ErrLoginLocked):
+			response.Fail(c, http.StatusTooManyRequests, "嘗試次數過多，請 15 分鐘後再試", nil)
 		case errors.Is(err, services.ErrInvalidCredentials):
 			response.Fail(c, http.StatusBadRequest, "舊密碼錯誤", nil)
 		case errors.Is(err, bcrypt.ErrPasswordTooLong):
@@ -86,15 +255,24 @@ func (ctrl *AuthController) ChangePasswordHandler(c *gin.Context) {
 		}
 		return
 	}
-	if !ctrl.startSession(c, user.ID) {
+	if !ctrl.startSession(c, user.ID, models.MFA_OK) {
 		return
 	}
 	response.Success(c, gin.H{}, "密碼已變更")
 }
 
+// rotateSession 刪掉目前的 session、換一個新的（狀態升級時換 id，舊 cookie 就算被偷也沒用）
+func (ctrl *AuthController) rotateSession(c *gin.Context, userID, state string) bool {
+	if err := ctrl.services.AuthService.DeleteSessionByID(middleware.CurrentSession(c).ID); err != nil {
+		failInternal(c, err, "無法建立登入狀態")
+		return false
+	}
+	return ctrl.startSession(c, userID, state)
+}
+
 // startSession 建立 session 並寫 cookie；失敗時已寫好 500 回應，回傳 false
-func (ctrl *AuthController) startSession(c *gin.Context, userID string) bool {
-	token, err := ctrl.services.AuthService.CreateSession(userID, c.ClientIP(), c.Request.UserAgent())
+func (ctrl *AuthController) startSession(c *gin.Context, userID, state string) bool {
+	token, err := ctrl.services.AuthService.CreateSession(userID, state, c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		failInternal(c, err, "無法建立登入狀態")
 		return false

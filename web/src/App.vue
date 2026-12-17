@@ -27,7 +27,7 @@ const section = computed(() => '/' + route.path.split('/')[1])
 </script>
 
 <template>
-  <router-view v-if="route.name === 'login'" />
+  <router-view v-if="route.meta.bare" />
   <div v-else class="shell">
     <aside v-liquid-glass class="sidebar">
       <div class="brand"><span class="brand-mark" aria-hidden="true"></span>schedule-go</div>

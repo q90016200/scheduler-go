@@ -52,11 +52,21 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 		authRoutes.POST("/logout", authController.LogoutHandler)
 	}
 
-	// 以下全部需要登入
+	// 密碼對了、兩步驟驗證還沒過的 session 也能用（輸入驗證碼、第一次綁定、查狀態）
+	partial := api.Group("/auth")
+	partial.Use(middleware.RequireSession(services))
+	{
+		partial.GET("/me", authController.MeHandler)
+		partial.POST("/mfa/verify", authController.MFAVerifyHandler)
+		partial.POST("/mfa/enroll/start", authController.MFAEnrollStartHandler)
+		partial.POST("/mfa/enroll/confirm", authController.MFAEnrollConfirmHandler)
+	}
+
+	// 以下全部需要完整登入（密碼 + 兩步驟驗證）
 	authed := api.Group("")
 	authed.Use(middleware.RequireAuth(services))
-	authed.GET("/auth/me", authController.MeHandler)
 	authed.PUT("/auth/password", authController.ChangePasswordHandler)
+	authed.POST("/auth/mfa/recovery-codes", authController.RecoveryCodesHandler)
 
 	taskRoutes := authed.Group("/tasks")
 	{
@@ -101,6 +111,7 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 		userRoutes.PUT("/:id", userController.UpdateUserHandler)
 		userRoutes.PATCH("/:id/status", userController.UpdateUserStatusHandler)
 		userRoutes.DELETE("/:id", userController.DeleteUserHandler)
+		userRoutes.POST("/:id/reset-mfa", userController.ResetMFAHandler)
 	}
 
 	// 服務前端建置產物（web/dist），同源部署不需要額外 nginx

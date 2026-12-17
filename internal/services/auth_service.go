@@ -38,9 +38,11 @@ func NewAuthService(db *gorm.DB) *AuthService {
 	return &AuthService{db: db, limiter: newLoginLimiter()}
 }
 
-// Authenticate 驗證帳密。鎖定以「帳號 + IP」為單位：別人亂試只會鎖住他自己的 IP，鎖不到真正的使用者
+// Authenticate 驗證帳密。鎖定以「帳號 + IP」為單位：別人亂試只會鎖住他自己的 IP，鎖不到真正的使用者。
+// 密碼對了不會清掉失敗次數：要等兩步驟驗證也過了（LoginCompleted）才清，
+// 不然知道密碼的人可以「登入 → 猜 4 次驗證碼 → 重新登入」無限循環
 func (s *AuthService) Authenticate(username, password, ip string) (*models.User, error) {
-	key := username + "|" + ip
+	key := limiterKey(username, ip)
 	if s.limiter.locked(key) {
 		return nil, ErrLoginLocked
 	}
@@ -52,11 +54,44 @@ func (s *AuthService) Authenticate(username, password, ip string) (*models.User,
 	if err != nil {
 		return nil, err
 	}
-	s.limiter.reset(key)
 	if user.Status == models.STATUS_DISABLED {
 		return nil, ErrUserDisabled
 	}
 	return user, nil
+}
+
+// MFAFailed 兩步驟驗證碼錯誤，跟密碼錯誤算在同一個「帳號 + IP」額度裡；回傳是否已被鎖
+func (s *AuthService) MFAFailed(username, ip string) bool {
+	key := limiterKey(username, ip)
+	s.limiter.fail(key)
+	return s.limiter.locked(key)
+}
+
+// MFALocked 是否已因錯太多次被鎖
+func (s *AuthService) MFALocked(username, ip string) bool {
+	return s.limiter.locked(limiterKey(username, ip))
+}
+
+// LoginCompleted 密碼與兩步驟驗證都通過，清掉失敗次數
+func (s *AuthService) LoginCompleted(username, ip string) {
+	s.limiter.reset(limiterKey(username, ip))
+}
+
+func limiterKey(username, ip string) string {
+	return username + "|" + ip
+}
+
+// VerifyPassword 敏感操作前再確認一次密碼；錯了跟登入失敗算同一個額度
+func (s *AuthService) VerifyPassword(username, password, ip string) error {
+	key := limiterKey(username, ip)
+	if s.limiter.locked(key) {
+		return ErrLoginLocked
+	}
+	_, err := s.checkPassword(username, password)
+	if errors.Is(err, ErrInvalidCredentials) {
+		s.limiter.fail(key)
+	}
+	return err
 }
 
 func (s *AuthService) checkPassword(username, password string) (*models.User, error) {
@@ -76,8 +111,9 @@ func (s *AuthService) checkPassword(username, password string) (*models.User, er
 	return &user, nil
 }
 
-// CreateSession 建立新 session，回傳要放進 cookie 的原始 token（DB 只存 hash）
-func (s *AuthService) CreateSession(userID, ip, userAgent string) (string, error) {
+// CreateSession 建立新 session，回傳要放進 cookie 的原始 token（DB 只存 hash）。
+// mfaState 決定這個 session 能做什麼（見 models.MFA_*）
+func (s *AuthService) CreateSession(userID, mfaState, ip, userAgent string) (string, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
@@ -89,6 +125,7 @@ func (s *AuthService) CreateSession(userID, ip, userAgent string) (string, error
 	sess := models.Session{
 		ID:        hashToken(token),
 		UserID:    userID,
+		MFAState:  mfaState,
 		ExpiresAt: time.Now().Add(time.Duration(config.AppConfig.SessionMaxAgeSeconds) * time.Second).Unix(),
 		IP:        ip,
 		UserAgent: userAgent,
@@ -99,26 +136,31 @@ func (s *AuthService) CreateSession(userID, ip, userAgent string) (string, error
 	return token, nil
 }
 
-// SessionUser 用 cookie token 找出目前登入的使用者；過期、找不到、帳號停用都回 gorm.ErrRecordNotFound
-func (s *AuthService) SessionUser(token string) (*models.User, error) {
-	var user models.User
-	err := s.db.Joins("JOIN sessions ON sessions.user_id = users.id").
-		Where("sessions.id = ? AND sessions.expires_at > ? AND users.status = ?",
+// LoadSession 用 cookie token 找出 session（連同使用者，一個查詢）；過期、找不到、帳號停用都回 gorm.ErrRecordNotFound
+func (s *AuthService) LoadSession(token string) (*models.Session, error) {
+	var sess models.Session
+	err := s.db.Joins("User").
+		Where(`sessions.id = ? AND sessions.expires_at > ? AND "User".status = ?`,
 			hashToken(token), time.Now().Unix(), models.STATUS_ENABLED).
-		First(&user).Error
+		First(&sess).Error
 	if err != nil {
 		return nil, err
 	}
-	return &user, nil
+	return &sess, nil
 }
 
 func (s *AuthService) DeleteSession(token string) error {
-	return s.db.Where("id = ?", hashToken(token)).Delete(&models.Session{}).Error
+	return s.DeleteSessionByID(hashToken(token))
 }
 
-// ChangeOwnPassword 自己改密碼：要先驗證舊密碼；成功後清掉這個人所有 session（呼叫端再發一個新的）
-func (s *AuthService) ChangeOwnPassword(user *models.User, oldPassword, newPassword string) error {
-	if _, err := s.checkPassword(user.UserName, oldPassword); err != nil {
+// DeleteSessionByID id 是 session 表的主鍵（token 的 hash）
+func (s *AuthService) DeleteSessionByID(id string) error {
+	return s.db.Where("id = ?", id).Delete(&models.Session{}).Error
+}
+
+// ChangeOwnPassword 自己改密碼：要先驗證舊密碼（錯誤次數跟登入共用額度）；成功後清掉這個人所有 session（呼叫端再發一個新的）
+func (s *AuthService) ChangeOwnPassword(user *models.User, oldPassword, newPassword, ip string) error {
+	if err := s.VerifyPassword(user.UserName, oldPassword, ip); err != nil {
 		return err
 	}
 	hashed, err := hashPassword(newPassword)

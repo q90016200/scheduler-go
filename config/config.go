@@ -161,6 +161,10 @@ func LoadConfig() {
 	if len(missing) > 0 {
 		log.Fatalf("缺少必要的環境變數: %s", strings.Join(missing, ", "))
 	}
+	// APP_SECRET 用來推導 2FA secret 的加密金鑰，太短等於沒加密
+	if len(AppConfig.AppSecret) < 32 {
+		log.Fatalf("APP_SECRET 至少要 32 個字元（可用 openssl rand -base64 32 產生）")
+	}
 }
 
 // ParsePrefixes 解析逗號分隔的 IP / CIDR 清單（單一 IP 視為 /32 或 /128），空字串回傳 nil。

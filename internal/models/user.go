@@ -10,15 +10,44 @@ type User struct {
 	Status    string `json:"status" gorm:"column:status;size:10;index:idx_status"` // 用戶狀態 ('enabled', 'disabled')
 }
 
+// Session.MFAState：密碼對了以後，還要過兩步驟驗證才是 MFA_OK；只有 MFA_OK 的 session 能用一般 API
+const (
+	MFA_OK          = "ok"          // 完整登入
+	MFA_NEED_VERIFY = "need_mfa"    // 已綁定 2FA，等輸入驗證碼
+	MFA_NEED_ENROLL = "need_enroll" // 還沒綁定 2FA，只能去綁定
+)
+
 // Session 伺服器端登入狀態。cookie 只放隨機 token，這裡存它的 SHA-256（DB 外洩也拿不到可用的 cookie）
 type Session struct {
-	ID        string `gorm:"primaryKey;size:64"`
-	UserID    string `gorm:"size:20;not null;index"`
-	User      User   `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
-	ExpiresAt int64  `gorm:"not null;index"`
-	IP        string `gorm:"size:64"`
-	UserAgent string `gorm:"size:255"`
-	CreatedAt int64  `gorm:"autoCreateTime"`
+	ID       string `gorm:"primaryKey;size:64"`
+	UserID   string `gorm:"size:20;not null;index"`
+	User     User   `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
+	MFAState string `gorm:"size:16;not null;default:''"`
+	// PendingTOTP 綁定中、還沒用驗證碼確認的 TOTP secret（加密後）；確認成功才寫進 user_totps
+	PendingTOTP string `gorm:"size:255"`
+	ExpiresAt   int64  `gorm:"not null;index"`
+	IP          string `gorm:"size:64"`
+	UserAgent   string `gorm:"size:255"`
+	CreatedAt   int64  `gorm:"autoCreateTime"`
+}
+
+// UserTOTP 已確認綁定的 TOTP。SecretEnc 是 AES-GCM 加密後的 secret（金鑰由 APP_SECRET 推導）；
+// LastUsedStep 記最後一次成功用掉的時間片段，同一組驗證碼不能用兩次
+type UserTOTP struct {
+	UserID       string `gorm:"primaryKey;size:20"`
+	User         User   `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
+	SecretEnc    string `gorm:"size:255;not null"`
+	LastUsedStep int64  `gorm:"not null;default:0"`
+	CreatedAt    int64  `gorm:"autoCreateTime"`
+}
+
+// RecoveryCode 備用碼，只存 SHA-256；用過就填 UsedAt
+type RecoveryCode struct {
+	ID       uint   `gorm:"primaryKey"`
+	UserID   string `gorm:"size:20;not null;index"`
+	User     User   `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
+	CodeHash string `gorm:"size:64;not null"`
+	UsedAt   *int64
 }
 
 // 密碼長度：bcrypt 只吃前 72 bytes，超過的部分會被忽略，所以直接擋掉
@@ -44,4 +73,15 @@ type UpdateUserStatusReq struct {
 type ChangePasswordReq struct {
 	OldPassword string `json:"old_password" validate:"required"`
 	NewPassword string `json:"new_password" validate:"required,min=10,max=72"`
+}
+
+// MFACodeReq 驗證碼：6 位數 TOTP，或備用碼（xxxxx-xxxxx）
+type MFACodeReq struct {
+	Code string `json:"code" validate:"required,max=20"`
+}
+
+// ReauthReq 敏感操作（重新綁定驗證器、重新產生備用碼）要再輸入一次密碼 + 驗證碼
+type ReauthReq struct {
+	Password string `json:"password" validate:"required"`
+	Code     string `json:"code" validate:"required,max=20"`
 }

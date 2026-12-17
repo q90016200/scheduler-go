@@ -27,6 +27,7 @@ const FIELD_LABELS: Record<string, string> = {
   password: '密碼',
   old_password: '舊密碼',
   new_password: '新密碼',
+  code: '驗證碼',
   repeat: '重複次數',
   interval_ms: '呼叫間隔',
 }

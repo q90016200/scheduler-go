@@ -2,7 +2,7 @@
 ```plaintext
 schdule-go/
 ├── cmd/
-│   ├── admin/              # 伺服器端管理工具：建立使用者/管理員 (go run ./cmd/admin create --admin <name>)
+│   ├── admin/              # 伺服器端管理工具：建立使用者/管理員、重設 2FA (go run ./cmd/admin create --admin <name>)
 │   │   └── main.go
 │   └── migrate/            # 資料庫遷移工具 (go run cmd/migrate/migrate.go)
 │       └── migrate.go
@@ -85,13 +85,15 @@ schdule-go/
    go run cmd/migrate/migrate.go
    ```
 
-   會自動建立/更新 `User`、`Session`、`Task`、`TaskGroup`、`TaskExecutionLog` 五張表，schema 有異動時重跑即可。
+   會自動建立/更新 `User`、`Session`、`UserTOTP`、`RecoveryCode`、`Task`、`TaskGroup`、`TaskExecutionLog` 等表，schema 有異動時重跑即可。
 
    **建立第一個管理員**（系統沒有公開註冊，帳號只能由管理員或這個工具建立）：
 
    ```bash
    go run ./cmd/admin create --admin alice   # 會要求輸入兩次密碼（10-72 字）
    ```
+
+   第一次登入時會被要求綁定兩步驟驗證（所有帳號強制）：用手機的驗證器 App（Google Authenticator、Microsoft Authenticator、1Password 等）掃描 QR code，並保存 10 組備用碼。
 
 4. **啟動後端**
 
@@ -126,7 +128,8 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 
 部署前請調整 `.env`（`.env.example` 是本機開發值，不宜直接沿用）：
 
-- `APP_SECRET` 換成隨機字串，不要保留 `change-me-…`。
+- `APP_SECRET` 換成至少 32 字元的隨機字串（`openssl rand -base64 32`），不要保留 `change-me-…`。它用來加密兩步驟驗證的金鑰：**換掉它，所有人的 2FA 都要重新綁定**（用 `./admin reset-mfa <name>` 逐一重設）。
+- 伺服器時間要準（開 NTP），差太多驗證碼會一直錯。
 - `COOKIE_SECURE`：有 HTTPS 時設 `true`（預設值）；純 http 的測試機要設 `false`，否則瀏覽器不會送出登入 cookie，會一直被導回登入頁。
 - 前面有反向代理（Caddy、nginx）時，把代理的 IP 填進 `TRUSTED_PROXIES`，否則伺服器看到的來源 IP 全都是代理的 IP（影響 IP 白名單與登入鎖定）。
 - `APP_ENV=production`。`.env.example` 為 `development`，會讓 gin 維持 debug 模式並把 `LOG_LEVEL` 預設成 `debug`。
@@ -144,7 +147,7 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 | `GIN_MODE` | Gin 執行模式（`debug`/`release`） | `debug` |
 | `APP_ENV` | 應用程式環境（`development`/production 等），影響預設 `LOG_LEVEL` | `development` |
 | `SERVER_PORT` | Gin 監聽埠（必填） | - |
-| `APP_SECRET` | 應用程式金鑰（必填）。缺少會在啟動時 `log.Fatalf` | - |
+| `APP_SECRET` | 應用程式金鑰（必填，至少 32 字元），用來加密 2FA 金鑰；太短或缺少會在啟動時 `log.Fatalf`。更換後所有人的 2FA 失效 | - |
 | `SESSION_MAX_AGE` | 登入 session 最長有效秒數，到期要重新登入 | `604800`（7 天） |
 | `COOKIE_SECURE` | session cookie 是否只走 HTTPS。純 http 環境要設 `false` | `true` |
 | `ALLOWED_CLIENT_IPS` | 允許連進來的來源 IP / CIDR（逗號分隔）；網頁與 API 都擋，`/healthz` 不擋。留空 = 不限制。格式錯誤會啟動失敗。被擋時頁面會顯示伺服器看到的 IP | 空 |
@@ -160,22 +163,28 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 
 ## API 端點
 
-> **除了 `POST /api/auth/login`、`POST /api/auth/logout` 與 `/healthz`，所有端點都需要登入**（帶 `session` cookie），否則回 401。`/api/users` 另外需要管理員權限（403）。
+> **除了 `POST /api/auth/login`、`POST /api/auth/logout` 與 `/healthz`，所有端點都需要完整登入**（密碼 + 兩步驟驗證，帶 `session` cookie），否則回 401。`/api/users` 另外需要管理員權限（403）。
 
 **錯誤回應格式**：所有回應皆為 `{code, message, data, error, trace}`。驗證失敗（400）時 `error` 為 `[{field, tag, param}]` 陣列，`field` 使用 JSON 欄位名（如 `endpoint`、`retry_count`），前端據此翻成中文欄位與錯誤訊息（`web/src/api/client.ts`）。
 
 **健康檢查**：`GET /healthz`（在 `/api` 之外，不掛 tracing，也不寫進 gin access log）。資料庫 ping 成功回 200 `{"status":"ok"}`，失敗回 503，供容器/負載平衡器探測。
 
 **Auth**（`/api/auth`）：
-- `POST /login`：成功時設定 `session` cookie（`HttpOnly`、`SameSite=Lax`，`Secure` 依 `COOKIE_SECURE`），回傳使用者資料；cookie 只含隨機 token，DB 只存它的 SHA-256。停用的帳號回 401。同一個「帳號 + 來源 IP」連續錯 5 次鎖 15 分鐘（回 429），所以別人亂試鎖不到你。
+- `POST /login`：密碼正確時設定 `session` cookie（`HttpOnly`、`SameSite=Lax`，`Secure` 依 `COOKIE_SECURE`），回傳使用者資料與 `mfa_state`：`need_mfa`（已綁定，接著呼叫 `/mfa/verify`）或 `need_enroll`（還沒綁定，接著走 `/mfa/enroll/*`）。這兩種狀態的 session 只能呼叫下面標「半登入可用」的端點。cookie 只含隨機 token，DB 只存它的 SHA-256。停用的帳號回 401。
+- **鎖定**：同一個「帳號 + 來源 IP」的密碼錯誤與驗證碼錯誤合計 5 次，鎖 15 分鐘（回 429）；兩步驟驗證通過才清零，所以知道密碼也不能靠重新登入換新的猜測次數。別人亂試鎖不到你的 IP。
 - `POST /logout`：刪除這個 session（伺服器端立即失效）。
-- `GET /me`：目前使用者（含 `is_admin`）。
+- `GET /me`（半登入可用）：目前使用者（含 `is_admin`、`mfa_state`；完整登入時另帶 `recovery_codes_left`）。
+- `POST /mfa/verify`（半登入可用）：body `{code}`，6 位數驗證碼或備用碼（`xxxxx-xxxxx`，不分大小寫）。成功後換一個新的完整登入 session。同一組驗證碼不能用兩次，備用碼用過即作廢。
+- `POST /mfa/enroll/start`（半登入可用）：產生新的 TOTP 金鑰，回 `{secret, otpauth_url, qr_code}`（`qr_code` 是 PNG data URL）。第一次綁定不需 body；已登入的人換手機重新綁定要帶 `{password, code}`。
+- `POST /mfa/enroll/confirm`（半登入可用）：body `{code}` 確認綁定，回 `{recovery_codes}`（10 組，只顯示這一次，舊的作廢）。第一次綁定成功即換成完整登入。
+- `POST /mfa/recovery-codes`：重新產生備用碼，body `{password, code}`。
 - `PUT /password`：改自己的密碼，body `{old_password, new_password}`；成功後其他裝置全部登出。
 - 沒有公開註冊：帳號由管理員在 `/api/users` 建立，第一個管理員用 `./admin create --admin <name>`。
 
 **User**（`/api/users`，僅管理員）：
 - `GET /`（清單，可用 `name`（模糊比對）/`limit`/`offset`）、`GET /:id`、`POST /`、`PUT /:id`（`password` 留空代表不更改密碼）、`DELETE /:id`
 - `PATCH /:id/status`（body 僅需 `{"status": "enabled"|"disabled"}`，只切換啟用狀態）
+- `POST /:id/reset-mfa`：清掉該使用者的兩步驟驗證、備用碼與所有 session，下次登入要重新綁定（手機遺失時用）。不能重設自己的。也可在伺服器上用 `./admin reset-mfa <name>`。
 - `is_admin` 設定是否為管理員。密碼 10-72 字，以 bcrypt 雜湊儲存；`status` 沿用 Task/TaskGroup 共用的 `enabled`/`disabled` 慣例。
 - 停用、刪除或改密碼時，該使用者所有 session 立即失效。
 - 不能停用/刪除自己，也不能在這裡改自己的密碼（走 `PUT /api/auth/password`）；任何讓系統沒有啟用中管理員的操作回 409。
@@ -213,7 +222,7 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 ## 安全性
 
 - **SSRF 防護**：`http`/`rpc` 任務執行時，連線會擋下 loopback（`127.0.0.1`）、link-local（含雲端 metadata 位址 `169.254.169.254`）與未指定位址（`0.0.0.0`），且是在實際連線當下檢查已解析出的 IP，不受 DNS rebinding 影響。**刻意不封鎖 RFC1918 私有網段**——這是內部排程工具，打內網服務是其本職功能。確實需要打 loopback 時可設定 `SSRF_ALLOW_PRIVATE_TARGETS=true`，但這會關閉整組防護，請謹慎使用。
-- **登入**：伺服器端 session（登出、停用帳號立即生效），沒有公開註冊。會改資料的請求用標準庫 `http.CrossOriginProtection` 擋跨站請求（CSRF）。
+- **登入**：伺服器端 session（登出、停用帳號立即生效），沒有公開註冊。所有帳號強制兩步驟驗證（TOTP），金鑰以 AES-GCM 加密後存放（金鑰由 `APP_SECRET` 經 HKDF 推導），備用碼只存 SHA-256。會改資料的請求用標準庫 `http.CrossOriginProtection` 擋跨站請求（CSRF）。
 - **來源 IP 白名單**：`ALLOWED_CLIENT_IPS`（見環境變數）。被鎖在外面時，清空該變數或加上正確 IP 後重啟即可；`./admin` 直接連資料庫，不受白名單影響。
 
 ## 日誌與追蹤

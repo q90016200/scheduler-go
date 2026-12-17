@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
+import { Delete, Edit, Key, Plus, Refresh } from '@element-plus/icons-vue'
 import UserForm from '../components/UserForm.vue'
 import IconButton from '../components/IconButton.vue'
 import StatusSwitch from '../components/StatusSwitch.vue'
-import { createUser, deleteUser, listUsers, updateUser, updateUserStatus } from '../api/users'
+import { createUser, deleteUser, listUsers, resetUserMfa, updateUser, updateUserStatus } from '../api/users'
 import { usePagedList } from '../composables/usePagedList'
 import type { Status, User, UserWriteDTO } from '../types'
 
@@ -69,6 +69,24 @@ async function handleStatusChange(user: User, status: Status) {
   }
 }
 
+async function handleResetMfa(user: User) {
+  try {
+    await ElMessageBox.confirm(
+      `「${user.user_name}」的兩步驟驗證與所有登入會被清除，下次登入時要重新綁定。只在對方手機遺失、備用碼也用完時使用。`,
+      '重設兩步驟驗證',
+      { type: 'warning', confirmButtonText: '重設' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await resetUserMfa(user.id)
+    ElMessage.success('已重設')
+  } catch (err) {
+    ElMessage.error((err as Error).message || '重設失敗')
+  }
+}
+
 async function handleDelete(user: User) {
   try {
     await ElMessageBox.confirm(`確定刪除使用者「${user.user_name}」？`, '刪除使用者', { type: 'warning' })
@@ -107,10 +125,11 @@ async function handleDelete(user: User) {
           />
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="100">
+      <el-table-column label="操作" width="140">
         <template #default="{ row }">
           <el-button-group>
             <IconButton :icon="Edit" label="編輯" @click="openEdit(row)" />
+            <IconButton :icon="Key" label="重設兩步驟驗證" @click="handleResetMfa(row)" />
             <IconButton :icon="Delete" label="刪除" type="danger" @click="handleDelete(row)" />
           </el-button-group>
         </template>

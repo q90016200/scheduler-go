@@ -21,6 +21,26 @@ export interface User {
   is_admin: boolean
 }
 
+export type MfaState = 'ok' | 'need_mfa' | 'need_enroll'
+
+// /auth/me 與登入的回應：使用者 + 這個 session 的兩步驟驗證狀態
+export interface Me extends User {
+  mfa_state: MfaState
+  recovery_codes_left?: number
+}
+
+export interface EnrollInfo {
+  secret: string
+  otpauth_url: string
+  qr_code: string
+}
+
+// 敏感操作（重新綁定、重新產生備用碼）要再輸入一次密碼 + 驗證碼
+export interface ReauthDTO {
+  password: string
+  code: string
+}
+
 export type TaskType = 'http' | 'rpc'
 export type Status = 'enabled' | 'disabled'
 export type ExecutionStatus = 'success' | 'failed'
