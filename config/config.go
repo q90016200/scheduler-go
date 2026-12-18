@@ -19,6 +19,8 @@ type Config struct {
 	SessionMaxAgeSeconds      int
 	CookieSecure              bool
 	AllowedClientIPs          []netip.Prefix // 空 = 不限制來源 IP
+	WebAuthnRPID              string         // passkey 綁定的網域（如 scheduler.example.com）；空 = 不提供 passkey
+	WebAuthnOrigins           []string       // 瀏覽器網址列的來源（含 https:// 與埠號）
 	TrustedProxies            []string       // 空 = 不信任任何代理的 X-Forwarded-For
 	ExecutionLogRetentionDays int
 	LogLevel                  string
@@ -100,6 +102,18 @@ func LoadConfig() {
 		trustedProxyStrs = append(trustedProxyStrs, p.String())
 	}
 
+	// passkey：兩個要一起設（RP ID 是網域、origins 是完整網址），只設一個多半是設錯，直接停下來
+	webAuthnRPID := strings.TrimSpace(viper.GetString("WEBAUTHN_RP_ID"))
+	var webAuthnOrigins []string
+	for o := range strings.SplitSeq(viper.GetString("WEBAUTHN_ORIGINS"), ",") {
+		if o = strings.TrimRight(strings.TrimSpace(o), "/"); o != "" {
+			webAuthnOrigins = append(webAuthnOrigins, o)
+		}
+	}
+	if (webAuthnRPID == "") != (len(webAuthnOrigins) == 0) {
+		log.Fatalf("WEBAUTHN_RP_ID 與 WEBAUTHN_ORIGINS 要一起設定（或都留空關閉 passkey）")
+	}
+
 	executionLogRetentionDays := viper.GetInt("EXECUTION_LOG_RETENTION_DAYS")
 	if executionLogRetentionDays <= 0 {
 		executionLogRetentionDays = 120
@@ -120,6 +134,8 @@ func LoadConfig() {
 		SessionMaxAgeSeconds:      sessionMaxAge,
 		CookieSecure:              viper.GetBool("COOKIE_SECURE"),
 		AllowedClientIPs:          allowedClientIPs,
+		WebAuthnRPID:              webAuthnRPID,
+		WebAuthnOrigins:           webAuthnOrigins,
 		TrustedProxies:            trustedProxyStrs,
 		ExecutionLogRetentionDays: executionLogRetentionDays,
 		LogLevel:                  viper.GetString("LOG_LEVEL"),

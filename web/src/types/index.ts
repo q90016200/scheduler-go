@@ -21,6 +21,13 @@ export interface User {
   is_admin: boolean
 }
 
+export interface Passkey {
+  id: string
+  name: string
+  created_at: number
+  last_used_at: number
+}
+
 export interface AllowedTarget {
   id: number
   pattern: string

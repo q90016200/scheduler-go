@@ -53,6 +53,9 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 		authRoutes.POST("/logout", authController.LogoutHandler)
 		authRoutes.POST("/invite/check", authController.InviteCheckHandler)
 		authRoutes.POST("/invite/accept", authController.InviteAcceptHandler)
+		authRoutes.GET("/passkey/enabled", authController.PasskeyEnabledHandler)
+		authRoutes.POST("/passkey/login/begin", authController.PasskeyLoginBeginHandler)
+		authRoutes.POST("/passkey/login/finish", authController.PasskeyLoginFinishHandler)
 	}
 
 	// 密碼對了、兩步驟驗證還沒過的 session 也能用（輸入驗證碼、第一次綁定、查狀態）
@@ -70,6 +73,10 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 	authed.Use(middleware.RequireAuth(services))
 	authed.PUT("/auth/password", authController.ChangePasswordHandler)
 	authed.POST("/auth/mfa/recovery-codes", authController.RecoveryCodesHandler)
+	authed.GET("/auth/passkeys", authController.PasskeyListHandler)
+	authed.POST("/auth/passkeys/register/begin", authController.PasskeyRegisterBeginHandler)
+	authed.POST("/auth/passkeys/register/finish", authController.PasskeyRegisterFinishHandler)
+	authed.DELETE("/auth/passkeys/:id", authController.PasskeyDeleteHandler)
 
 	taskRoutes := authed.Group("/tasks")
 	{

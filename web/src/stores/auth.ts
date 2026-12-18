@@ -1,7 +1,8 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { acceptInvite as apiAcceptInvite, getMe, login as apiLogin, logout as apiLogout, verifyMfa as apiVerifyMfa } from '../api/auth'
+import { acceptInvite as apiAcceptInvite, getMe, passkeyLoginBegin, passkeyLoginFinish, login as apiLogin, logout as apiLogout, verifyMfa as apiVerifyMfa } from '../api/auth'
 import type { Me } from '../types'
+import { getPasskey } from '../utils/passkey'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<Me | null>(null)
@@ -33,6 +34,13 @@ export const useAuthStore = defineStore('auth', () => {
     checked.value = true
   }
 
+  // passkey 本身就要解鎖裝置，成功就是完整登入
+  async function loginWithPasskey() {
+    const cred = await getPasskey(await passkeyLoginBegin())
+    user.value = await passkeyLoginFinish(cred)
+    checked.value = true
+  }
+
   async function verifyMfa(code: string) {
     user.value = await apiVerifyMfa(code)
   }
@@ -45,5 +53,5 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  return { user, checked, mfaState, isLoggedIn, isAdmin, fetchMe, login, acceptInvite, verifyMfa, logout }
+  return { user, checked, mfaState, isLoggedIn, isAdmin, fetchMe, login, loginWithPasskey, acceptInvite, verifyMfa, logout }
 })

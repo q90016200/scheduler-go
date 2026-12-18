@@ -151,6 +151,7 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 | `SESSION_MAX_AGE` | 登入 session 最長有效秒數，到期要重新登入 | `604800`（7 天） |
 | `COOKIE_SECURE` | session cookie 是否只走 HTTPS。純 http 環境要設 `false` | `true` |
 | `ALLOWED_CLIENT_IPS` | 允許連進來的來源 IP / CIDR（逗號分隔）；網頁與 API 都擋，`/healthz` 不擋。留空 = 不限制。格式錯誤會啟動失敗。被擋時頁面會顯示伺服器看到的 IP | 空 |
+| `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGINS` | Passkey 設定：網域（如 `scheduler.example.com`）與瀏覽器來源（如 `https://scheduler.example.com`，逗號分隔多個）。兩個都空 = 不提供 passkey；只設一個啟動失敗。瀏覽器只在 https 或 localhost 允許 passkey。RP ID 設定後不要改，改了已註冊的 passkey 全部失效 | 空 |
 | `TRUSTED_PROXIES` | 信任的反向代理 IP / CIDR，只有它們送來的 `X-Forwarded-For` 才採用。留空 = 一律用 TCP 連線 IP（避免 header 被偽造） | 空 |
 | `EXECUTION_LOG_RETENTION_DAYS` | 任務執行紀錄保留天數，超過會被每日排程清除 | `120` |
 | `TIMEZONE` | 應用時區（IANA 名稱）。cron 排程、資料庫連線 `TimeZone`、日誌時間戳（`time.Local`）都以此為準，不受主機/容器本機時區影響；無效值會在啟動時 `log.Fatalf`。單一任務可在排程前加 `CRON_TZ=` 覆寫，如 `CRON_TZ=Asia/Tokyo 0 9 * * *` | `Asia/Taipei` |
@@ -162,7 +163,7 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 
 ## API 端點
 
-> **除了 `POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/invite/{check,accept}` 與 `/healthz`，所有端點都需要完整登入**（密碼 + 兩步驟驗證，帶 `session` cookie），否則回 401。`/api/users` 另外需要管理員權限（403）。
+> **除了 `POST /api/auth/login`、`POST /api/auth/logout`、`POST /api/auth/invite/{check,accept}`、passkey 登入（`/api/auth/passkey/*`）與 `/healthz`，所有端點都需要完整登入**（密碼 + 兩步驟驗證，帶 `session` cookie），否則回 401。`/api/users` 另外需要管理員權限（403）。
 
 **錯誤回應格式**：所有回應皆為 `{code, message, data, error, trace}`。驗證失敗（400）時 `error` 為 `[{field, tag, param}]` 陣列，`field` 使用 JSON 欄位名（如 `endpoint`、`retry_count`），前端據此翻成中文欄位與錯誤訊息（`web/src/api/client.ts`）。
 
@@ -225,6 +226,7 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 ## 安全性
 
 - **允許目標清單**：`http`/`rpc` 任務只能連到管理員在「允許目標」頁（`/api/allowed-targets`）列出的目標，**清單為空時所有任務都會被擋**。格式：`api.example.com`（只含該網域）、`*.example.com`（所有子網域，不含 example.com 本身）比對網址上的主機名稱；`10.0.5.0/24`、`10.0.5.3` 比對實際連到的 IP。雲端 metadata（`169.254.0.0/16`、`fd00:ec2::254`、`100.100.100.200`）、link-local、multicast、`0.0.0.0` **永遠禁止**，寫進清單也沒用；本機（`127.0.0.1`）只有清單用 IP 明寫才放行，網域名稱解析到本機一律擋。檢查在實際連線當下、對已解析出的 IP 進行（不受 DNS rebinding 影響），HTTP 每一次轉址都會再檢查；HTTP 不沿用連線（keep-alive 關閉），gRPC 快取連線在清單變動後會重連，所以移出清單立即生效。建立/修改任務時也會先檢查一次，不在清單上回 400。
+- **Passkey**：設定 `WEBAUTHN_*` 後，使用者可在「帳號設定」新增 passkey（要先輸入密碼 + 驗證碼），之後登入頁按「用 passkey 登入」，不用輸入帳號、密碼與驗證碼（passkey 本身要求解鎖裝置，所以算完整登入）。計數器倒退（疑似被複製）會拒絕；管理員重設某人的 2FA 時，他的 passkey 也一起刪除。API：`GET /api/auth/passkey/enabled`、`POST /api/auth/passkey/login/{begin,finish}`（不需登入），`GET /api/auth/passkeys`、`POST /api/auth/passkeys/register/{begin,finish}`、`DELETE /api/auth/passkeys/:id`（需登入）。
 - **登入**：伺服器端 session（登出、停用帳號立即生效），沒有公開註冊。所有帳號強制兩步驟驗證（TOTP），金鑰以 AES-GCM 加密後存放（金鑰由 `APP_SECRET` 經 HKDF 推導），備用碼只存 SHA-256。會改資料的請求用標準庫 `http.CrossOriginProtection` 擋跨站請求（CSRF）。
 - **來源 IP 白名單**：`ALLOWED_CLIENT_IPS`（見環境變數）。被鎖在外面時，清空該變數或加上正確 IP 後重啟即可；`./admin` 直接連資料庫，不受白名單影響。
 

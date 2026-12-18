@@ -189,7 +189,8 @@ func (s *MFAService) RecoveryCodesLeft(userID string) (int64, error) {
 // Reset 管理員/CLI 救援用：清掉 2FA、備用碼與所有 session，下次登入要重新綁定
 func (s *MFAService) Reset(userID string) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		for _, m := range []any{&models.UserTOTP{}, &models.RecoveryCode{}, &models.Session{}} {
+		// passkey 也一起清：手機掉了，上面的 passkey 也該失效
+		for _, m := range []any{&models.UserTOTP{}, &models.RecoveryCode{}, &models.Passkey{}, &models.Session{}} {
 			if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {
 				return err
 			}

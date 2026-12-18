@@ -58,6 +58,17 @@ type CreateUserReq struct {
 	IsAdmin  bool   `json:"is_admin"`
 }
 
+// Passkey 使用者的 passkey（WebAuthn 憑證）。用它登入 = 密碼 + 兩步驟驗證都免了（本身就要求裝置解鎖）
+type Passkey struct {
+	ID         string `json:"id" gorm:"primaryKey;size:1400"` // 憑證 ID（base64url）
+	UserID     string `json:"-" gorm:"size:20;not null;index"`
+	User       User   `json:"-" gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE"`
+	Name       string `json:"name" gorm:"size:50"`
+	Credential string `json:"-" gorm:"type:text;not null"` // webauthn.Credential 的 JSON（公鑰、計數器等）
+	CreatedAt  int64  `json:"created_at" gorm:"autoCreateTime"`
+	LastUsedAt int64  `json:"last_used_at"`
+}
+
 // UserInvite 邀請連結：管理員先決定帳號名稱與角色，對方用連結自己設密碼、綁 2FA。
 // 只存 token 的 hash；24 小時內有效、用一次就刪
 type UserInvite struct {

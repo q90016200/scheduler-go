@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
+import { passkeyEnabled } from '../api/auth'
+import { passkeyErrorMessage } from '../utils/passkey'
 
 const router = useRouter()
 const route = useRoute()
@@ -14,6 +16,24 @@ const form = reactive({
   password: '',
 })
 const code = ref('')
+// 有設定 WEBAUTHN_* 且瀏覽器支援才顯示 passkey 按鈕（http 的非 localhost 網址瀏覽器不給用）
+const showPasskey = ref(false)
+onMounted(async () => {
+  if (!window.PublicKeyCredential || !window.isSecureContext) return
+  showPasskey.value = await passkeyEnabled().then((r) => r.enabled).catch(() => false)
+})
+
+async function handlePasskey() {
+  loading.value = true
+  try {
+    await auth.loginWithPasskey()
+    goNext()
+  } catch (err) {
+    ElMessage.error(passkeyErrorMessage(err, 'passkey 登入失敗'))
+  } finally {
+    loading.value = false
+  }
+}
 
 // 只接受站內路徑，避免 ?redirect=https://evil 這種開放式轉址
 function goNext() {
@@ -75,6 +95,10 @@ async function backToPassword() {
           <el-input v-model="form.password" type="password" show-password autocomplete="current-password" />
         </el-form-item>
         <el-button type="primary" native-type="submit" :loading="loading" style="width: 100%">登入</el-button>
+        <template v-if="showPasskey">
+          <el-divider>或</el-divider>
+          <el-button :loading="loading" style="width: 100%" @click="handlePasskey">用 passkey 登入</el-button>
+        </template>
       </el-form>
     </el-card>
   </div>

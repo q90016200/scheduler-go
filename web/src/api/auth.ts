@@ -1,5 +1,5 @@
 import http from './client'
-import type { EnrollInfo, Me, ReauthDTO } from '../types'
+import type { EnrollInfo, Me, Passkey, ReauthDTO } from '../types'
 
 export const login = (payload: { user_name: string; password: string }) => http.post<unknown, Me>('/auth/login', payload)
 
@@ -15,6 +15,19 @@ export const checkInvite = (token: string) =>
   http.post<unknown, { user_name: string; expires_at: number }>('/auth/invite/check', { token })
 
 export const acceptInvite = (payload: { token: string; password: string }) => http.post<unknown, Me>('/auth/invite/accept', payload)
+
+// passkey：begin 回瀏覽器要的參數，finish 送回 credential.toJSON()
+type CreationOptions = { publicKey: PublicKeyCredentialCreationOptionsJSON }
+type RequestOptions = { publicKey: PublicKeyCredentialRequestOptionsJSON }
+
+export const passkeyEnabled = () => http.get<unknown, { enabled: boolean }>('/auth/passkey/enabled')
+export const passkeyLoginBegin = () => http.post<unknown, RequestOptions>('/auth/passkey/login/begin')
+export const passkeyLoginFinish = (cred: unknown) => http.post<unknown, Me>('/auth/passkey/login/finish', cred)
+export const listPasskeys = () => http.get<unknown, Passkey[]>('/auth/passkeys')
+export const passkeyRegisterBegin = (reauth: ReauthDTO) => http.post<unknown, CreationOptions>('/auth/passkeys/register/begin', reauth)
+export const passkeyRegisterFinish = (name: string, cred: unknown) =>
+  http.post<unknown, Passkey>('/auth/passkeys/register/finish', cred, { params: { name } })
+export const deletePasskey = (id: string) => http.delete<unknown, unknown>(`/auth/passkeys/${encodeURIComponent(id)}`)
 
 export const verifyMfa = (code: string) => http.post<unknown, Me>('/auth/mfa/verify', { code })
 

@@ -1,17 +1,68 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { changePassword, regenerateRecoveryCodes } from '../api/auth'
+import { changePassword, deletePasskey, listPasskeys, passkeyEnabled, passkeyRegisterBegin, passkeyRegisterFinish, regenerateRecoveryCodes } from '../api/auth'
 import { useAuthStore } from '../stores/auth'
 import MfaEnroll from '../components/MfaEnroll.vue'
 import RecoveryCodes from '../components/RecoveryCodes.vue'
 import ReauthDialog from '../components/ReauthDialog.vue'
-import type { ReauthDTO } from '../types'
+import type { Passkey, ReauthDTO } from '../types'
+import { createPasskey, passkeyErrorMessage } from '../utils/passkey'
+import { formatTime } from '../utils/time'
 
 const auth = useAuthStore()
 // 剩餘備用碼數量只在 /auth/me 有，進頁面時重新抓一次
-onMounted(() => auth.fetchMe())
+onMounted(() => {
+  auth.fetchMe()
+  loadPasskeys()
+})
+
+// passkey：伺服器有設定、而且這個網址瀏覽器肯用（https 或 localhost）才顯示
+const passkeySupported = !!window.PublicKeyCredential && window.isSecureContext
+const passkeyOn = ref(false)
+const passkeys = ref<Passkey[]>([])
+const passkeyName = ref('')
+
+async function loadPasskeys() {
+  if (!passkeySupported) return
+  try {
+    passkeyOn.value = (await passkeyEnabled()).enabled
+    if (passkeyOn.value) passkeys.value = await listPasskeys()
+  } catch (err) {
+    ElMessage.error((err as Error).message || '載入 passkey 失敗')
+  }
+}
+
+async function addPasskey(dto: ReauthDTO) {
+  reauthLoading.value = true
+  try {
+    const cred = await createPasskey(await passkeyRegisterBegin(dto))
+    await passkeyRegisterFinish(passkeyName.value.trim(), cred)
+    reauthVisible.value = false
+    passkeyName.value = ''
+    ElMessage.success('已新增 passkey，下次可以直接用它登入')
+    await loadPasskeys()
+  } catch (err) {
+    ElMessage.error(passkeyErrorMessage(err, '新增 passkey 失敗'))
+  } finally {
+    reauthLoading.value = false
+  }
+}
+
+async function removePasskey(p: Passkey) {
+  try {
+    await ElMessageBox.confirm(`刪除「${p.name}」後就不能再用它登入。`, '刪除 passkey', { type: 'warning' })
+  } catch {
+    return
+  }
+  try {
+    await deletePasskey(p.id)
+    await loadPasskeys()
+  } catch (err) {
+    ElMessage.error((err as Error).message || '刪除失敗')
+  }
+}
 const formRef = ref<FormInstance>()
 const saving = ref(false)
 const form = reactive({ old_password: '', new_password: '', confirm: '' })
@@ -31,18 +82,19 @@ const rules: FormRules<typeof form> = {
 }
 
 // 兩步驟驗證：重新產生備用碼 / 換手機重新綁定，都要先 ReauthDialog 確認身分
-const reauthFor = ref<'codes' | 'rebind'>()
+const reauthFor = ref<'codes' | 'rebind' | 'passkey'>()
 const reauthVisible = ref(false)
 const reauthLoading = ref(false)
 const newCodes = ref<string[]>()
 const rebindReauth = ref<ReauthDTO>()
 
-function askReauth(kind: 'codes' | 'rebind') {
+function askReauth(kind: 'codes' | 'rebind' | 'passkey') {
   reauthFor.value = kind
   reauthVisible.value = true
 }
 
 async function handleReauth(dto: ReauthDTO) {
+  if (reauthFor.value === 'passkey') return addPasskey(dto)
   if (reauthFor.value === 'rebind') {
     // MfaEnroll 會帶著這組 reauth 呼叫 enroll/start，後端在那裡驗證
     reauthVisible.value = false
@@ -112,9 +164,28 @@ async function handleSubmit() {
       <el-button @click="askReauth('rebind')">換手機重新綁定</el-button>
     </el-card>
 
+    <el-card v-if="passkeyOn" header="Passkey" style="max-width: 480px">
+      <p style="margin-top: 0; color: var(--el-text-color-secondary)">用指紋、Face ID 或裝置密碼登入，不用輸入密碼和驗證碼。</p>
+      <el-table v-if="passkeys.length" :data="passkeys" size="small" style="margin-bottom: 12px">
+        <el-table-column prop="name" label="名稱" />
+        <el-table-column label="最後使用" width="160">
+          <template #default="{ row }">{{ row.last_used_at ? formatTime(row.last_used_at) : '還沒用過' }}</template>
+        </el-table-column>
+        <el-table-column width="70">
+          <template #default="{ row }">
+            <el-button link type="danger" @click="removePasskey(row)">刪除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div style="display: flex; gap: 8px">
+        <el-input v-model="passkeyName" placeholder="名稱，如：我的 MacBook" maxlength="50" />
+        <el-button type="primary" @click="askReauth('passkey')">新增 passkey</el-button>
+      </div>
+    </el-card>
+
     <ReauthDialog
       v-model="reauthVisible"
-      :title="reauthFor === 'rebind' ? '換手機重新綁定' : '重新產生備用碼'"
+      :title="{ rebind: '換手機重新綁定', codes: '重新產生備用碼', passkey: '新增 passkey' }[reauthFor ?? 'codes']"
       :loading="reauthLoading"
       @submit="handleReauth"
     />
