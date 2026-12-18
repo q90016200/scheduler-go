@@ -85,7 +85,7 @@ schdule-go/
    go run cmd/migrate/migrate.go
    ```
 
-   會自動建立/更新 `User`、`Session`、`UserTOTP`、`RecoveryCode`、`Task`、`TaskGroup`、`TaskExecutionLog` 等表，schema 有異動時重跑即可。
+   會自動建立/更新 `User`、`Session`、`UserTOTP`、`RecoveryCode`、`UserInvite`、`Passkey`、`AllowedTarget`、`Task`、`TaskGroup`、`TaskExecutionLog` 等表，schema 有異動時重跑即可。**每次更新版本都要先跑遷移再啟動**：缺表時伺服器會直接啟動失敗（例如 `relation "allowed_targets" does not exist`）。
 
    **建立第一個管理員**（系統沒有公開註冊，帳號只能由管理員或這個工具建立）：
 
@@ -94,6 +94,8 @@ schdule-go/
    ```
 
    第一次登入時會被要求綁定兩步驟驗證（所有帳號強制）：用手機的驗證器 App（Google Authenticator、Microsoft Authenticator、1Password 等）掃描 QR code，並保存 10 組備用碼。
+
+   登入後先到左側「**允許目標**」加上任務要打的網域或 IP（例如 `api.example.com`、`10.0.5.0/24`，要打本機就加 `127.0.0.1`）。**清單是空的時候，所有任務都會被擋下**。其他人用「使用者 → 邀請使用者」產生邀請連結加入。
 
 4. **啟動後端**
 
@@ -113,18 +115,30 @@ schdule-go/
    go test ./...
    ```
 
-   涵蓋 `internal/scheduler`（cron 註冊與排程、HTTP 成功/重試判定、立即執行）、`internal/ssrf`（允許目標清單與連線檢查）、`internal/notify`（錯誤訊息不洩漏 token）、`internal/router`（路由註冊不衝突）與 `pkg/utils`（驗證器）。排程相關程式碼可另外用 `go test -race ./internal/scheduler/...` 檢查併發安全。
+   涵蓋 `internal/scheduler`（cron 註冊與排程、HTTP 成功/重試判定、立即執行、清單變動後不沿用舊連線）、`internal/ssrf`（允許目標清單與連線檢查）、`internal/services`（登入鎖定、TOTP、備用碼、passkey 挑戰）、`internal/models`（headers 遮罩）、`internal/middleware`（IP 白名單）、`internal/notify`（錯誤訊息不洩漏 token）、`internal/router`（未登入回 401、跨站請求被擋）與 `pkg/utils`（驗證器）。排程相關程式碼可另外用 `go test -race ./internal/scheduler/...` 檢查併發安全。
 
 ## Docker 部署
 
-repo 根目錄的 `Dockerfile` 為多階段建置（前端 `npm run build` → Go 編譯 `server` 與 `migrate` → `alpine` 執行映像，非 root 使用者）。設定一律走環境變數，映像內不含 `.env`：
+repo 根目錄的 `Dockerfile` 為多階段建置（前端 `npm run build` → Go 編譯 `server`、`migrate`、`admin` → `alpine` 執行映像，非 root 使用者）。設定一律走環境變數，映像內不含 `.env`：
 
 ```bash
 docker build -t schedule-go .
-docker run --rm --env-file .env schedule-go ./migrate   # 遷移
+docker run --rm --env-file .env schedule-go ./migrate   # 遷移（每次更新版本都要先跑）
 docker run --rm -it --env-file .env schedule-go ./admin create --admin alice   # 建第一個管理員（-it 才能輸入密碼）
-docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
+docker run -d --name schedule-go -p 8080:8080 --stop-timeout 30 --restart unless-stopped \
+  -v $(pwd)/logs:/app/logs --env-file .env schedule-go   # 啟動
 ```
+
+其他伺服器端指令（直接連 DB，不受登入與 IP 白名單影響，被鎖在外面時用）：
+
+```bash
+docker run --rm --env-file .env schedule-go ./admin invite [--admin] bob   # 產生邀請連結（印出 /invite#token=…，前面接網站網址）
+docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手機掉了：清掉 2FA、備用碼、passkey 與所有登入
+```
+
+**更新版本**：`docker build` → `./migrate` → 停掉舊容器 → 用同樣參數啟動新容器。
+
+**上線後第一件事**：用管理員登入、綁 2FA，到「允許目標」加上任務要連的目標（清單空的時候所有任務都會被擋）。
 
 部署前請調整 `.env`（`.env.example` 是本機開發值，不宜直接沿用）：
 
@@ -134,7 +148,9 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 - 前面有反向代理（Caddy、nginx）時，把代理的 IP 填進 `TRUSTED_PROXIES`，否則伺服器看到的來源 IP 全都是代理的 IP（影響 IP 白名單與登入鎖定）。
 - `APP_ENV=production`。`.env.example` 為 `development`，會讓 gin 維持 debug 模式並把 `LOG_LEVEL` 預設成 `debug`。
 - `POSTGRES_HOST` 要改成容器可達的位址：Docker Desktop 用 `host.docker.internal`；Linux 需加上 `--add-host=host.docker.internal:host-gateway`，不能用 `127.0.0.1`。
-- 要保留 `logs/app.log` 時掛載 volume：`-v $(pwd)/logs:/app/logs`（目錄需讓 uid `10001` 可寫），否則容器重建後日誌會消失。
+- 要保留 `logs/app.log` 時掛載 volume：`-v $(pwd)/logs:/app/logs`（目錄需讓 uid `10001` 可寫，例如 `mkdir logs && sudo chown 10001 logs`），否則容器重建後日誌會消失。
+- 只給公司網路用時，設 `ALLOWED_CLIENT_IPS`（例如 `10.0.0.0/8`）。設錯被擋在外面時，頁面會顯示伺服器看到的 IP；改 `.env` 後重啟容器即可。
+- 要用 passkey 時設 `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGINS`（需要 HTTPS 網域，或用 `localhost` 測試）。純 http + IP 的測試機不用設。
 
 映像內建 `HEALTHCHECK`，打 `GET /healthz`。
 
@@ -144,8 +160,7 @@ docker run -d -p 8080:8080 --env-file .env schedule-go   # 啟動
 
 | 變數 | 說明 | 預設 |
 |---|---|---|
-| `GIN_MODE` | Gin 執行模式（`debug`/`release`） | `debug` |
-| `APP_ENV` | 應用程式環境（`development`/production 等），影響預設 `LOG_LEVEL` | `development` |
+| `APP_ENV` | 應用程式環境（`development`/`production` 等）。非 `development` 時 gin 用 release 模式、stdout log 改 JSON、預設 `LOG_LEVEL` 為 `info` | `development` |
 | `SERVER_PORT` | Gin 監聽埠（必填） | - |
 | `APP_SECRET` | 應用程式金鑰（必填，至少 32 字元），用來加密 2FA 金鑰；太短或缺少會在啟動時 `log.Fatalf`。更換後所有人的 2FA 失效 | - |
 | `SESSION_MAX_AGE` | 登入 session 最長有效秒數，到期要重新登入 | `604800`（7 天） |
