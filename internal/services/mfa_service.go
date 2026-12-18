@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"gorm.io/gorm/clause"
 	"image/png"
 	"strings"
 	"time"
@@ -23,6 +24,10 @@ import (
 
 // ErrInvalidMFACode 驗證碼錯誤、已用過、或沒有待確認的綁定
 var ErrInvalidMFACode = errors.New("驗證碼錯誤")
+
+// ErrAlreadyEnrolled 「第一次綁定」的 session，但這個帳號其實已經綁好了。
+// 會發生在：有人在使用者綁定前用密碼登入、留著那個 session，等使用者綁好後再拿來重綁蓋掉 → 一律拒絕
+var ErrAlreadyEnrolled = errors.New("這個帳號已經綁定兩步驟驗證，請重新登入")
 
 const (
 	totpIssuer        = "schedule-go"
@@ -100,6 +105,23 @@ func (s *MFAService) ConfirmEnroll(sess *models.Session, code string) ([]string,
 	}
 	var codes []string
 	err = s.db.Transaction(func(tx *gorm.DB) error {
+		// 鎖住這個使用者，兩個 session 同時綁定時只會有一個先看到「還沒綁」
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&models.User{}, "id = ?", sess.UserID).Error; err != nil {
+			return err
+		}
+		if sess.MFAState == models.MFA_NEED_ENROLL {
+			var n int64
+			if err := tx.Model(&models.UserTOTP{}).Where("user_id = ?", sess.UserID).Count(&n).Error; err != nil {
+				return err
+			}
+			if n > 0 {
+				return ErrAlreadyEnrolled
+			}
+		}
+		// 綁定（或換手機）成功：其他裝置的登入全部作廢，包含綁定前用密碼拿到、還沒用掉的半登入 session
+		if err := tx.Where("user_id = ? AND id <> ?", sess.UserID, sess.ID).Delete(&models.Session{}).Error; err != nil {
+			return err
+		}
 		row := models.UserTOTP{UserID: sess.UserID, SecretEnc: sess.PendingTOTP, LastUsedStep: step}
 		if err := tx.Where("user_id = ?", sess.UserID).Delete(&models.UserTOTP{}).Error; err != nil {
 			return err

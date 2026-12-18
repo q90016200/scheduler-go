@@ -10,6 +10,7 @@ import (
 	"github.com/q90016200/scheduler-go/internal/middleware"
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/services"
+	"github.com/q90016200/scheduler-go/pkg/logger"
 	"github.com/q90016200/scheduler-go/pkg/response"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -168,6 +169,17 @@ func (ctrl *AuthController) MFAEnrollStartHandler(c *gin.Context) {
 	sess := middleware.CurrentSession(c)
 	switch sess.MFAState {
 	case models.MFA_NEED_ENROLL:
+		// 半登入 session 只能用來「第一次」綁定；帳號已經綁好（別的地方綁的）就作廢這個 session
+		has, err := ctrl.services.MFAService.HasTOTP(sess.UserID)
+		if err != nil {
+			failInternal(c, err, "無法產生驗證器設定")
+			return
+		}
+		if has {
+			ctrl.dropSession(c, sess)
+			response.Fail(c, http.StatusConflict, services.ErrAlreadyEnrolled.Error(), nil)
+			return
+		}
 	case models.MFA_OK:
 		if !ctrl.reauth(c, sess) {
 			return
@@ -201,6 +213,11 @@ func (ctrl *AuthController) MFAEnrollConfirmHandler(c *gin.Context) {
 		return
 	}
 	codes, err := ctrl.services.MFAService.ConfirmEnroll(sess, req.Code)
+	if errors.Is(err, services.ErrAlreadyEnrolled) {
+		ctrl.dropSession(c, sess)
+		response.Fail(c, http.StatusConflict, err.Error(), nil)
+		return
+	}
 	if errors.Is(err, services.ErrInvalidMFACode) {
 		ctrl.services.AuthService.MFAFailed(sess.User.UserName, c.ClientIP())
 		response.Fail(c, http.StatusBadRequest, "驗證碼錯誤，請確認手機時間正確，或重新掃描 QR code", nil)
@@ -304,6 +321,14 @@ func (ctrl *AuthController) ChangePasswordHandler(c *gin.Context) {
 		return
 	}
 	response.Success(c, gin.H{}, "密碼已變更")
+}
+
+// dropSession 刪掉目前的 session 並清 cookie（刪除失敗只記 log，回應照常）
+func (ctrl *AuthController) dropSession(c *gin.Context, sess *models.Session) {
+	if err := ctrl.services.AuthService.DeleteSessionByID(sess.ID); err != nil {
+		logger.WithTrace(c).WithError(err).Error("刪除 session 失敗")
+	}
+	setSessionCookie(c, "", -1)
 }
 
 // rotateSession 刪掉目前的 session、換一個新的（狀態升級時換 id，舊 cookie 就算被偷也沒用）

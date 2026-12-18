@@ -191,7 +191,7 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 - `GET /me`（半登入可用）：目前使用者（含 `is_admin`、`mfa_state`；完整登入時另帶 `recovery_codes_left`）。
 - `POST /mfa/verify`（半登入可用）：body `{code}`，6 位數驗證碼或備用碼（`xxxxx-xxxxx`，不分大小寫）。成功後換一個新的完整登入 session。同一組驗證碼不能用兩次，備用碼用過即作廢。
 - `POST /mfa/enroll/start`（半登入可用）：產生新的 TOTP 金鑰，回 `{secret, otpauth_url, qr_code}`（`qr_code` 是 PNG data URL）。第一次綁定不需 body；已登入的人換手機重新綁定要帶 `{password, code}`。
-- `POST /mfa/enroll/confirm`（半登入可用）：body `{code}` 確認綁定，回 `{recovery_codes}`（10 組，只顯示這一次，舊的作廢）。第一次綁定成功即換成完整登入。
+- `POST /mfa/enroll/confirm`（半登入可用）：body `{code}` 確認綁定，回 `{recovery_codes}`（10 組，只顯示這一次，舊的作廢）。第一次綁定成功即換成完整登入。綁定（含換手機）成功後，這個帳號其他裝置的登入全部作廢。帳號已經綁定時，「第一次綁定」的半登入 session 不能再用來綁（回 409 並作廢該 session），避免有人在使用者綁定前用密碼登入、等使用者綁好後再拿舊 session 蓋掉驗證器。
 - `POST /mfa/recovery-codes`：重新產生備用碼，body `{password, code}`。
 - `PUT /password`：改自己的密碼，body `{old_password, new_password}`；成功後其他裝置全部登出。
 - 沒有公開註冊：帳號由管理員邀請（建議）或在 `/api/users` 直接建立，第一個管理員用 `./admin create --admin <name>`。
