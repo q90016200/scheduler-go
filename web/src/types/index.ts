@@ -95,8 +95,6 @@ export interface Task {
   headers: string
   success_status_codes: string
   notify_fail_threshold: number
-  notify_telegram: boolean
-  notify_slack: boolean
   consecutive_failures: number
   next_run_at?: number | null
   target_allowed?: boolean
@@ -119,8 +117,6 @@ export type TaskWriteDTO = {
   headers: string
   success_status_codes: string
   notify_fail_threshold: number
-  notify_telegram: boolean
-  notify_slack: boolean
 }
 
 export interface TaskStats {
@@ -209,5 +205,4 @@ export interface DashboardStats {
 
 export interface NotifyConfig {
   telegram_configured: boolean
-  slack_configured: boolean
 }

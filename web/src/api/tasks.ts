@@ -31,3 +31,4 @@ export const cancelRunTask = (id: string) => http.delete<unknown, void>(`/tasks/
 export const getTaskStats = (id: string) => http.get<unknown, TaskStats>(`/tasks/${id}/stats`)
 
 export const getNotifyConfig = () => http.get<unknown, NotifyConfig>('/notify/config')
+export const sendTestNotify = () => http.post('/notify/test')

@@ -13,7 +13,7 @@ func TestDoErrorOmitsURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = do(req, "telegram API")
+	err = do(req)
 	if err == nil {
 		t.Fatal("預期連線失敗")
 	}

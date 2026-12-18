@@ -30,10 +30,8 @@ type Task struct {
 	TimeoutSeconds      int    `json:"timeout_seconds" gorm:"column:timeout_seconds;default:10"`                    // http/rpc 單次呼叫逾時秒數 (1-120)
 	Headers             string `json:"headers" gorm:"column:headers;default:'{}'"`                                  // 自由 JSON map，如 {"Authorization":"Bearer xxx"}；跟 Payload/Endpoint 同信任模型，明文存
 	SuccessStatusCodes  string `json:"success_status_codes" gorm:"column:success_status_codes;size:100;default:''"` // 只用於 http 任務；如 "200,201,2xx"，空字串沿用預設（<400 成功）
-	NotifyFailThreshold int    `json:"notify_fail_threshold" gorm:"column:notify_fail_threshold;default:0"`         // 連續失敗達此值才通知一次，之後靜音直到成功一次重新計數；0 表示不啟用
-	NotifyTelegram      bool   `json:"notify_telegram" gorm:"column:notify_telegram;default:false"`
-	NotifySlack         bool   `json:"notify_slack" gorm:"column:notify_slack;default:false"`
-	ConsecutiveFailures int    `json:"consecutive_failures" gorm:"column:consecutive_failures;default:0"` // 只計 cron 來源的最終失敗；成功或發過通知後清零；跨重啟/停用重啟都保留
+	NotifyFailThreshold int    `json:"notify_fail_threshold" gorm:"column:notify_fail_threshold;default:0"`         // 連續失敗達此值才發 Telegram 通知一次，之後靜音直到成功（成功時發恢復通知）；0 表示不通知
+	ConsecutiveFailures int    `json:"consecutive_failures" gorm:"column:consecutive_failures;default:0"`           // 只計 cron 來源的最終失敗；成功後清零；跨重啟/停用重啟都保留
 
 	// TargetAllowed endpoint 是否在允許目標清單上（列表顯示用的快速判斷，不查 DNS；真正的關卡在連線時）
 	TargetAllowed bool   `json:"target_allowed" gorm:"-"`
@@ -69,8 +67,6 @@ type CreateTaskReq struct {
 	Headers             string  `json:"headers" validate:"omitempty,json"`
 	SuccessStatusCodes  string  `json:"success_status_codes" validate:"omitempty,max=100,status_codes"`
 	NotifyFailThreshold int     `json:"notify_fail_threshold" validate:"omitempty,min=1,max=20"`
-	NotifyTelegram      bool    `json:"notify_telegram"`
-	NotifySlack         bool    `json:"notify_slack"`
 }
 
 // UpdateTaskReq 欄位與 CreateTaskReq 完全相同，直接設為型別別名

@@ -81,6 +81,7 @@ func (ctrl *UserController) CreateUserHandler(c *gin.Context) {
 		failUserErr(c, err, "建立使用者失敗")
 		return
 	}
+	securityNotify(c, "%s 建立了帳號 %s%s", middleware.CurrentUser(c).UserName, user.UserName, adminTag(user.IsAdmin))
 
 	response.Success(c, user, "使用者已建立")
 }
@@ -97,10 +98,23 @@ func (ctrl *UserController) UpdateUserHandler(c *gin.Context) {
 		return
 	}
 
+	// 先讀舊值，才知道這次是不是「新給」管理員權限（讀取與更新之間的競爭只影響通知，可接受）
+	before, err := ctrl.services.UserService.GetUser(c.Param("id"))
+	if err != nil {
+		failErr(c, err, "使用者不存在", "更新使用者失敗")
+		return
+	}
 	user, err := ctrl.services.UserService.UpdateUser(c.Param("id"), req)
 	if err != nil {
 		failUserErr(c, err, "更新使用者失敗")
 		return
+	}
+	actor := middleware.CurrentUser(c).UserName
+	if !before.IsAdmin && user.IsAdmin {
+		securityNotify(c, "%s 給了 %s 管理員權限", actor, user.UserName)
+	}
+	if req.Password != "" {
+		securityNotify(c, "%s 重設了 %s 的密碼", actor, user.UserName)
 	}
 
 	response.Success(c, user, "使用者已更新")
@@ -161,7 +175,8 @@ func (ctrl *UserController) ResetMFAHandler(c *gin.Context) {
 		response.Fail(c, http.StatusBadRequest, "不能重設自己的兩步驟驗證，請到「帳號設定」重新綁定", nil)
 		return
 	}
-	if _, err := ctrl.services.UserService.GetUser(c.Param("id")); err != nil {
+	target, err := ctrl.services.UserService.GetUser(c.Param("id"))
+	if err != nil {
 		failErr(c, err, "使用者不存在", "重設兩步驟驗證失敗")
 		return
 	}
@@ -169,5 +184,13 @@ func (ctrl *UserController) ResetMFAHandler(c *gin.Context) {
 		failInternal(c, err, "重設兩步驟驗證失敗")
 		return
 	}
+	securityNotify(c, "%s 重設了 %s 的兩步驟驗證（含 passkey、備用碼）", middleware.CurrentUser(c).UserName, target.UserName)
 	response.Success(c, gin.H{}, "已重設，該使用者下次登入時要重新綁定")
+}
+
+func adminTag(isAdmin bool) string {
+	if isAdmin {
+		return "（管理員）"
+	}
+	return ""
 }

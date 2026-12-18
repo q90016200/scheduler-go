@@ -204,8 +204,8 @@ func (cs *CronScheduler) waitOrLog(what string, wait func()) {
 // StopCronScheduler 停止排程器：先停止觸發新的 cron job，再取消 baseCtx 中止進行中的 cron job 與
 // 「立即執行」批次（取消會一路傳進 resty／gRPC 呼叫與重試等待），之後限時等它們收尾（含寫完最後一筆紀錄），最後關 gRPC 連線。
 // 順序不能反：等待必須在 baseCancel 之後，否則會白等滿逾時。
-// ponytail: 未追蹤 notify.Dispatch 的通知 goroutine（屬 internal/notify），關機時進行中的通知可能被截斷；
-// 要保證送出再讓 Dispatch 回傳 WaitGroup/等待函式。
+// ponytail: 未追蹤 internal/notify 的通知 goroutine（屬 internal/notify），關機時進行中的通知可能被截斷；
+// 要保證送出再讓 notify 提供 WaitGroup/等待函式。
 func (cs *CronScheduler) StopCronScheduler() {
 	ctx := cs.Cron.Stop()
 	cs.Log.Info("排程器已停止觸發新任務")

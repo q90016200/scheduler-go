@@ -5,7 +5,7 @@ import { Delete, Plus } from '@element-plus/icons-vue'
 import CronInput from './CronInput.vue'
 import StatusSwitch from './StatusSwitch.vue'
 import { listAllTaskGroups } from '../api/taskGroups'
-import { getNotifyConfig } from '../api/tasks'
+import { getNotifyConfig, sendTestNotify } from '../api/tasks'
 import { useAuthStore } from '../stores/auth'
 import type { NotifyConfig, Task, TaskGroup, TaskWriteDTO } from '../types'
 
@@ -36,8 +36,6 @@ const form = reactive<TaskWriteDTO>({
   headers: props.initial?.headers ?? '{}',
   success_status_codes: props.initial?.success_status_codes ?? '',
   notify_fail_threshold: props.initial?.notify_fail_threshold ?? 0,
-  notify_telegram: props.initial?.notify_telegram ?? false,
-  notify_slack: props.initial?.notify_slack ?? false,
 })
 
 // headers 用 key-value 列表編輯，送出時再序列化成 JSON 字串存進 form.headers
@@ -58,6 +56,19 @@ watch(
     form.method = type === 'http' ? 'GET' : ''
   },
 )
+
+const testing = ref(false)
+async function handleTestNotify() {
+  testing.value = true
+  try {
+    await sendTestNotify()
+    ElMessage.success('測試訊息已送出，請到 Telegram 確認')
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  } finally {
+    testing.value = false
+  }
+}
 
 // 兩支分開處理：通知設定只用來顯示警告，失敗不該連帶讓群組下拉選單變空
 onMounted(() => {
@@ -175,15 +186,11 @@ defineExpose({ handleSubmit })
     <el-form-item label="失敗通知">
       <div>
         <el-input-number v-model="form.notify_fail_threshold" :min="0" :max="20" />
-        <span class="hint">連續失敗達此次數才通知，0 表示不啟用</span>
+        <span class="hint">連續失敗達此次數發 Telegram 通知（恢復時再通知一次），0 表示不通知</span>
+        <el-button v-if="auth.isAdmin" link type="primary" :loading="testing" @click="handleTestNotify">發送測試訊息</el-button>
       </div>
-      <div>
-        <el-checkbox v-model="form.notify_telegram">Telegram</el-checkbox>
-        <el-checkbox v-model="form.notify_slack">Slack</el-checkbox>
-      </div>
-      <div v-if="notifyConfig">
-        <span v-if="form.notify_telegram && !notifyConfig.telegram_configured" class="notify-warning">Telegram 尚未設定，通知不會送出</span>
-        <span v-if="form.notify_slack && !notifyConfig.slack_configured" class="notify-warning">Slack 尚未設定，通知不會送出</span>
+      <div v-if="notifyConfig && form.notify_fail_threshold > 0 && !notifyConfig.telegram_configured">
+        <span class="notify-warning">Telegram 尚未設定，通知不會送出</span>
       </div>
     </el-form-item>
     <el-form-item label="狀態">

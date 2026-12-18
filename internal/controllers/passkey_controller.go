@@ -105,6 +105,7 @@ func (ctrl *AuthController) PasskeyRegisterFinishHandler(c *gin.Context) {
 		failPasskey(c, err, "新增 passkey 失敗")
 		return
 	}
+	securityNotify(c, "%s 新增了 passkey「%s」", middleware.CurrentUser(c).UserName, row.Name)
 	response.Success(c, row, "已新增 passkey")
 }
 

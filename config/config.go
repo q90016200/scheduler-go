@@ -3,6 +3,7 @@ package config
 import (
 	"log"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata" // 內嵌時區資料庫，容器映像沒裝 tzdata 時 LoadLocation 仍可用
@@ -27,21 +28,18 @@ type Config struct {
 	NotifyConfig              NotifyConfig
 }
 
-// NotifyConfig 失敗通知的兩個管道設定；任一管道必要欄位為空就視為未啟用
+// NotifyConfig Telegram 通知設定；token 或 chat id 為空就視為未啟用。
+// 兩個 topic（群組「主題」的 message_thread_id）選填，空的就送到群組主畫面
 type NotifyConfig struct {
-	TelegramBotToken string
-	TelegramChatID   string
-	SlackWebhookURL  string
+	TelegramBotToken        string
+	TelegramChatID          string
+	TelegramTaskTopicID     string
+	TelegramSecurityTopicID string
 }
 
 // TelegramConfigured 必要欄位皆有值才視為啟用
 func (n NotifyConfig) TelegramConfigured() bool {
 	return n.TelegramBotToken != "" && n.TelegramChatID != ""
-}
-
-// SlackConfigured webhook 有值才視為啟用
-func (n NotifyConfig) SlackConfigured() bool {
-	return n.SlackWebhookURL != ""
 }
 
 // PostgresConfig PostgreSQL 配置
@@ -119,6 +117,15 @@ func LoadConfig() {
 		executionLogRetentionDays = 120
 	}
 
+	// topic id 打錯的話 Telegram 會拒收、通知默默送不出去，所以啟動時就擋
+	for _, key := range []string{"TELEGRAM_TASK_TOPIC_ID", "TELEGRAM_SECURITY_TOPIC_ID"} {
+		if v := viper.GetString(key); v != "" {
+			if n, err := strconv.ParseInt(v, 10, 64); err != nil || n <= 0 {
+				log.Fatalf("%s 要是正整數（topic 連結 t.me/c/<群組>/<topic>/<訊息> 中間那個數字）: %q", key, v)
+			}
+		}
+	}
+
 	location, err := time.LoadLocation(viper.GetString("TIMEZONE"))
 	if err != nil {
 		log.Fatalf("TIMEZONE 無效: %v", err)
@@ -140,9 +147,10 @@ func LoadConfig() {
 		ExecutionLogRetentionDays: executionLogRetentionDays,
 		LogLevel:                  viper.GetString("LOG_LEVEL"),
 		NotifyConfig: NotifyConfig{
-			TelegramBotToken: viper.GetString("TELEGRAM_BOT_TOKEN"),
-			TelegramChatID:   viper.GetString("TELEGRAM_CHAT_ID"),
-			SlackWebhookURL:  viper.GetString("SLACK_WEBHOOK_URL"),
+			TelegramBotToken:        viper.GetString("TELEGRAM_BOT_TOKEN"),
+			TelegramChatID:          viper.GetString("TELEGRAM_CHAT_ID"),
+			TelegramTaskTopicID:     viper.GetString("TELEGRAM_TASK_TOPIC_ID"),
+			TelegramSecurityTopicID: viper.GetString("TELEGRAM_SECURITY_TOPIC_ID"),
 		},
 		PostgresConfig: PostgresConfig{
 			Username:               viper.GetString("POSTGRES_USER"),

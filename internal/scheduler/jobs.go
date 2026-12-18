@@ -312,7 +312,8 @@ func (cs *CronScheduler) runWithRetry(parentCtx context.Context, task *models.Ta
 
 // updateFailureStreakAndNotify 只在 cron 來源的最終嘗試後才更新；手動立即執行（source=manual）完全不動這個欄位。
 // 成功清零 ConsecutiveFailures；失敗則 +1，「剛好」打到 NotifyFailThreshold 那一刻才發一次通知，
-// 之後即使繼續失敗也靜音，直到成功一次清零重新累積，避免同一任務炸一堆重複通知。
+// 之後即使繼續失敗也靜音，直到成功一次清零重新累積，避免同一任務炸一堆重複通知；
+// 清零時若之前已達門檻（發過失敗通知），補發一則恢復通知。
 func (cs *CronScheduler) updateFailureStreakAndNotify(task *models.Task, source, status, errMsg string) {
 	db := cs.db
 	if db == nil || source != models.SOURCE_CRON {
@@ -320,9 +321,17 @@ func (cs *CronScheduler) updateFailureStreakAndNotify(task *models.Task, source,
 	}
 
 	if status == models.EXEC_STATUS_SUCCESS {
-		// 已是 0 就不寫，避免每次成功都對同一列取寫鎖
-		if err := db.Model(&models.Task{}).Where("id = ? AND consecutive_failures <> 0", task.ID).Update("consecutive_failures", 0).Error; err != nil {
+		// 已是 0 就不寫，避免每次成功都對同一列取寫鎖。
+		// PG16 的 RETURNING 只有新值（0），所以用子查詢 FOR UPDATE 先鎖住並取舊值，判斷之前有沒有發過失敗通知
+		var prev []int
+		if err := db.Raw(`UPDATE tasks t SET consecutive_failures = 0
+			FROM (SELECT id, consecutive_failures FROM tasks WHERE id = ? AND consecutive_failures <> 0 FOR UPDATE) old
+			WHERE t.id = old.id RETURNING old.consecutive_failures`, task.ID).Scan(&prev).Error; err != nil {
 			cs.Log.Error(err, fmt.Sprintf("task ID: %s, 清零連續失敗數失敗", task.ID))
+			return
+		}
+		if len(prev) == 1 && task.NotifyFailThreshold > 0 && prev[0] >= task.NotifyFailThreshold {
+			notify.TaskRecovered(task.ID, task.Name, prev[0])
 		}
 		return
 	}
@@ -342,12 +351,7 @@ func (cs *CronScheduler) updateFailureStreakAndNotify(task *models.Task, source,
 	}
 
 	if updated.ConsecutiveFailures == task.NotifyFailThreshold {
-		notify.Dispatch(task, notify.Message{
-			TaskID:     task.ID,
-			TaskName:   task.Name,
-			ErrMessage: errMsg,
-			FailedAt:   time.Now(),
-		})
+		notify.TaskFailed(task.ID, task.Name, updated.ConsecutiveFailures, errMsg)
 	}
 }
 

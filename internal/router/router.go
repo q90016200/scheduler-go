@@ -109,6 +109,7 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 	notifyRoutes := authed.Group("/notify")
 	{
 		notifyRoutes.GET("/config", notifyController.GetNotifyConfigHandler)
+		notifyRoutes.POST("/test", middleware.RequireAdmin(), notifyController.TestNotifyHandler)
 	}
 
 	// 允許目標清單：大家都能看，只有管理員能改

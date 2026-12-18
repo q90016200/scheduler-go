@@ -6,58 +6,100 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
-	"github.com/q90016200/scheduler-go/internal/models"
+	"github.com/q90016200/scheduler-go/config"
 	"github.com/q90016200/scheduler-go/pkg/logger"
 )
 
-// Message 失敗通知的內容，各管道各自決定怎麼呈現
-type Message struct {
-	TaskID     string
-	TaskName   string
-	ErrMessage string
-	FailedAt   time.Time
+const timeFmt = "2006-01-02 15:04:05"
+
+// TaskFailed 排程任務連續失敗達門檻
+func TaskFailed(taskID, taskName string, failures int, errMsg string) {
+	send(taskTopic(), fmt.Sprintf("❌ 任務失敗：%s (#%s)\n連續失敗 %d 次\n時間：%s\n錯誤：%s", taskName, shortID(taskID), failures, time.Now().Format(timeFmt), errMsg))
 }
 
-// Dispatch 依 task 勾選的管道非同步送出通知；單一管道發送失敗只記 log，
-// 不重試、不影響其他管道或任務執行本身，比照 logExecution 的錢包哲學
-func Dispatch(task *models.Task, msg Message) {
+// TaskRecovered 發過失敗通知的任務又成功了
+func TaskRecovered(taskID, taskName string, failures int) {
+	send(taskTopic(), fmt.Sprintf("✅ 任務恢復：%s (#%s)\n先前連續失敗 %d 次\n時間：%s", taskName, shortID(taskID), failures, time.Now().Format(timeFmt)))
+}
+
+// Security 帳號安全事件；text 由呼叫端組好（誰、做了什麼、IP）
+func Security(text string) {
+	send(securityTopic(), fmt.Sprintf("🔐 帳號安全：%s\n時間：%s", text, time.Now().Format(timeFmt)))
+}
+
+func taskTopic() string     { return config.AppConfig.NotifyConfig.TelegramTaskTopicID }
+func securityTopic() string { return config.AppConfig.NotifyConfig.TelegramSecurityTopicID }
+
+// Test 同步送測試訊息到任務、安全兩個 topic（相同就只送一次），錯誤直接回給呼叫端（給「發送測試訊息」按鈕用）
+func Test(ctx context.Context) error {
+	if !config.AppConfig.NotifyConfig.TelegramConfigured() {
+		return errors.New("尚未設定 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID")
+	}
+	if err := sendTelegram(ctx, taskTopic(), "🔔 測試訊息：任務通知會送到這裡"); err != nil {
+		return fmt.Errorf("任務 topic：%w", err)
+	}
+	if securityTopic() != taskTopic() {
+		if err := sendTelegram(ctx, securityTopic(), "🔔 測試訊息：帳號安全通知會送到這裡"); err != nil {
+			return fmt.Errorf("安全 topic：%w", err)
+		}
+	}
+	return nil
+}
+
+// send 背景送出；失敗只記 log，不重試、不影響呼叫端（比照 logExecution 的取捨）。
+// ponytail: goroutine 沒追蹤，關機那一刻的通知可能被截斷
+func send(topic, text string) {
+	if !config.AppConfig.NotifyConfig.TelegramConfigured() {
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-
-		if task.NotifyTelegram {
-			sendOne(ctx, "telegram", sendTelegram, msg)
-		}
-		if task.NotifySlack {
-			sendOne(ctx, "slack", sendSlack, msg)
+		if err := sendTelegram(ctx, topic, text); err != nil {
+			logger.Log.WithError(err).Error("發送 Telegram 通知失敗")
 		}
 	}()
 }
 
-func sendOne(ctx context.Context, name string, send func(ctx context.Context, msg Message) error, msg Message) {
-	if err := send(ctx, msg); err != nil {
-		logger.Log.WithError(err).Errorf("task ID: %s, 發送 %s 失敗通知失敗", msg.TaskID, name)
+// sendTelegram topic 為空就送到群組主畫面
+func sendTelegram(ctx context.Context, topic, text string) error {
+	cfg := config.AppConfig.NotifyConfig
+	form := url.Values{"chat_id": {cfg.TelegramChatID}, "text": {text}}
+	if topic != "" {
+		form.Set("message_thread_id", topic)
 	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://api.telegram.org/bot"+cfg.TelegramBotToken+"/sendMessage", strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return do(req)
 }
 
-// do 送出請求並判斷結果；必要設定為空時由呼叫端在建構 request 前直接 return nil（不算錯誤）。
-// label 只用來組錯誤訊息（例如 "slack webhook"、"telegram API"），維持各管道原本的錯誤文字。
-func do(req *http.Request, label string) error {
+// do 送出請求；*url.Error 的 Error() 含完整 URL（bot token 在路徑裡），只保留底層錯誤，避免密鑰進 log
+func do(req *http.Request) error {
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		// *url.Error 的 Error() 含完整 URL（telegram bot token、slack webhook 皆為密鑰），
-		// 只保留底層錯誤，避免 sendOne 的 WithError 把密鑰寫進 log
 		var ue *url.Error
 		if errors.As(err, &ue) {
-			return fmt.Errorf("%s 請求失敗: %w", label, ue.Err)
+			return fmt.Errorf("telegram API 請求失敗: %w", ue.Err)
 		}
-		return fmt.Errorf("%s 請求失敗: %w", label, err)
+		return fmt.Errorf("telegram API 請求失敗: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("%s 回應非 2xx: %d", label, resp.StatusCode)
+		return fmt.Errorf("telegram API 回應非 2xx: %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func shortID(id string) string {
+	if len(id) > 6 {
+		return id[len(id)-6:]
+	}
+	return id
 }

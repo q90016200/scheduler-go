@@ -11,12 +11,17 @@ func TestLoginLimiter(t *testing.T) {
 	l.now = func() time.Time { return now }
 
 	for i := 0; i < maxLoginFailures-1; i++ {
-		l.fail("alice|1.1.1.1")
+		if l.fail("alice|1.1.1.1") {
+			t.Fatal("還沒到次數就回報鎖定")
+		}
 	}
 	if l.locked("alice|1.1.1.1") {
 		t.Fatal("鎖太早")
 	}
-	l.fail("alice|1.1.1.1")
+	// 回傳 true 只在「這次剛鎖」，安全通知靠它只發一次
+	if !l.fail("alice|1.1.1.1") {
+		t.Fatal("第 5 次失敗應回報剛鎖定")
+	}
 	if !l.locked("alice|1.1.1.1") {
 		t.Fatal("第 5 次失敗後應該鎖住")
 	}

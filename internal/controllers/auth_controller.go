@@ -89,6 +89,7 @@ func (ctrl *AuthController) InviteAcceptHandler(c *gin.Context) {
 		failInvite(c, err)
 		return
 	}
+	securityNotify(c, "透過邀請建立了新帳號 %s%s", user.UserName, adminTag(user.IsAdmin))
 	if !ctrl.startSession(c, user.ID, models.MFA_NEED_ENROLL) {
 		return
 	}
@@ -232,6 +233,8 @@ func (ctrl *AuthController) MFAEnrollConfirmHandler(c *gin.Context) {
 		if !ctrl.rotateSession(c, sess.UserID, models.MFA_OK) {
 			return
 		}
+	} else {
+		securityNotify(c, "%s 重新綁定了兩步驟驗證（換手機），其他裝置已登出", sess.User.UserName)
 	}
 	response.Success(c, gin.H{"recovery_codes": codes}, "兩步驟驗證已綁定")
 }
@@ -247,6 +250,7 @@ func (ctrl *AuthController) RecoveryCodesHandler(c *gin.Context) {
 		failInternal(c, err, "產生備用碼失敗")
 		return
 	}
+	securityNotify(c, "%s 重新產生了備用碼（舊的全部作廢）", sess.User.UserName)
 	response.Success(c, gin.H{"recovery_codes": codes}, "已產生新的備用碼")
 }
 
@@ -278,7 +282,7 @@ func (ctrl *AuthController) checkMFA(c *gin.Context, sess *models.Session, code 
 		response.Fail(c, http.StatusTooManyRequests, "嘗試次數過多，請 15 分鐘後再試", nil)
 		return false
 	}
-	err := ctrl.services.MFAService.Verify(sess.UserID, code)
+	recovery, err := ctrl.services.MFAService.Verify(sess.UserID, code)
 	if errors.Is(err, services.ErrInvalidMFACode) {
 		if auth.MFAFailed(sess.User.UserName, ip) {
 			if sess.MFAState != models.MFA_OK {
@@ -293,6 +297,9 @@ func (ctrl *AuthController) checkMFA(c *gin.Context, sess *models.Session, code 
 	if err != nil {
 		failInternal(c, err, "驗證失敗")
 		return false
+	}
+	if recovery {
+		securityNotify(c, "%s 使用了一組備用碼通過兩步驟驗證", sess.User.UserName)
 	}
 	return true
 }
@@ -317,6 +324,7 @@ func (ctrl *AuthController) ChangePasswordHandler(c *gin.Context) {
 		}
 		return
 	}
+	securityNotify(c, "%s 變更了自己的密碼，其他裝置已登出", user.UserName)
 	if !ctrl.startSession(c, user.ID, models.MFA_OK) {
 		return
 	}

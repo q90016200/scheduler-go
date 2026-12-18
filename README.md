@@ -35,7 +35,7 @@ schdule-go/
 │   ├── scheduler/          # cron 排程器，執行 http/rpc 任務、記錄執行結果、清除過期紀錄
 │   │   ├── cron.go              # cron.Recover 防護、每分鐘 poller、只能連允許目標的 resty client
 │   │   └── jobs.go
-│   ├── notify/             # 失敗通知（notify.go 分派；telegram.go / slack.go），由 jobs.go 呼叫
+│   ├── notify/             # Telegram 通知（任務失敗/恢復、帳號安全事件）
 │   ├── ssrf/               # 任務只能連到「允許目標」清單（ssrf.go，見下方「安全性」）
 │   ├── middleware/         # 中介軟體
 │   │   ├── auth_middleware.go  # session 登入、管理員、跨站請求（CSRF）防護
@@ -173,8 +173,8 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 | `LOG_LEVEL` | logrus 最低輸出等級（`debug`/`info`/`warn`/`error`...） | 開發環境 `debug`，其餘 `info` |
 | `POSTGRES_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_DATABASE` | PostgreSQL 連線資訊，必填；任一項缺少會在啟動時 `log.Fatalf` | - |
 | `POSTGRES_SSLMODE` / `_MAX_OPEN_CONNS` / `_MAX_IDLE_CONNS` / `_CONN_MAX_LIFETIME_MINUTES` | 選填 | `disable` / `25` / `5` / `60` |
-| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | 失敗通知的 Telegram 管道；任一項留空視為停用 | - |
-| `SLACK_WEBHOOK_URL` | 失敗通知的 Slack 管道（Incoming Webhook URL）；留空視為停用 | - |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | 唯一的通知管道（任務失敗/恢復、帳號安全事件都送到這個 chat）；任一項留空 = 全部通知關閉 | - |
+| `TELEGRAM_TASK_TOPIC_ID` / `TELEGRAM_SECURITY_TOPIC_ID` | 選填。群組開了「主題」時，任務通知、帳號安全通知各送到哪個 topic（`message_thread_id`，topic 內訊息連結 `t.me/c/<群組>/<topic>/<訊息>` 中間的數字）；留空送到群組主畫面；不是正整數會在啟動時 `log.Fatalf` | - |
 
 ## API 端點
 
@@ -220,8 +220,7 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
   - `timeout_seconds`（1-120，單次 HTTP/RPC 呼叫逾時秒數，預設 10）
   - `headers`（自由 JSON 字串，如 `{"Authorization":"Bearer xxx"}`；http 任務轉成 request headers、rpc 任務轉成 gRPC metadata；DB 明文儲存。**API 回應裡的值一律遮成 `******`**（key 保留，執行紀錄帶出的任務也一樣）；修改時送回 `******` 代表沿用舊值，新建任務或新的 key 用 `******` 回 400）
   - `success_status_codes`（僅 http 任務；逗號分隔的狀態碼或類別，如 `200,201,2xx`，最多 100 字元。留空沿用預設：HTTP 400 以下視為成功。有設定時，符合者即成功（可把 `404` 之類設為成功）；不符合者失敗，其中 5xx 仍可重試、其餘不重試）
-  - `notify_fail_threshold`（1-20，連續失敗達此次數才發一次失敗通知，之後靜音直到成功一次重新累積；0 表示不啟用通知）
-  - `notify_telegram`/`notify_slack`（布林，個別勾選要不要收該管道的通知；管道本身要在 `.env` 設定好才會真的送出）
+  - `notify_fail_threshold`（1-20，連續失敗達此次數發一次 Telegram 失敗通知，之後靜音，成功時再發一次恢復通知；0 表示不通知）
 
 **TaskGroup**（`/api/tasks/group`）：`GET /`（可用 `status`/`name`/`sort_field`/`sort_order`/`limit`/`offset`）、`GET /:id`、`POST /`、`PUT /:id`、`DELETE /:id`。將群組 `PUT` 成 `disabled`，或直接 `DELETE` 群組，都會連動把該群組底下仍為 `enabled` 的任務改成 `disabled` 並取消排程（`DELETE` 的回應會帶 `deactivated_tasks: [{id, name}]`，供前端提示使用者哪些任務被停用了）；改回 `enabled` 不會自動恢復子任務，需個別開啟。刪除群組不會刪除底下的任務，只會解除關聯（任務的 `group_id` 變成 `null`）——前端刪除前的確認對話框會列出底下所有任務（含已停用）的總數與名稱，避免使用者不知道這件事。
 
@@ -230,13 +229,17 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 - `batch_id`（立即執行的批次 id；排程觸發為空字串。此欄位需先跑 `go run cmd/migrate/migrate.go` 才會存在，未遷移就啟動新版會導致執行紀錄寫入失敗）
 - `attempt_number`（第幾次嘗試，第一次是 1）、`is_final_attempt`（是否為這次觸發（含所有重試）的最後一筆；設有 `retry_count` 的任務失敗重試時，每次嘗試各存一筆，只有最後一筆會是 `true`）
 
-**失敗重試與通知**：任務失敗（網路錯誤/逾時/HTTP 5xx）時依 `retry_count`/`retry_delay_ms` 重試；HTTP 4xx 與參數格式錯誤（例如 method/payload 格式不對）視為不可重試，直接判定為這次觸發的最終結果。只有排程自動觸發（`source=cron`）的最終結果才會累加/清零任務的連續失敗次數：失敗 +1、成功清零；連續失敗次數剛好等於 `notify_fail_threshold` 的那一刻，依任務勾選的管道（Telegram/Slack）非同步發送一次通知，之後即使繼續失敗也靜音，直到成功一次重新累積才會再通知一次。通知發送失敗只記 log，不重試、不影響任務執行本身。
+**失敗重試與通知**：任務失敗（網路錯誤/逾時/HTTP 5xx）時依 `retry_count`/`retry_delay_ms` 重試；HTTP 4xx 與參數格式錯誤（例如 method/payload 格式不對）視為不可重試，直接判定為這次觸發的最終結果。只有排程自動觸發（`source=cron`）的最終結果才會累加/清零任務的連續失敗次數：失敗 +1、成功清零；連續失敗次數剛好等於 `notify_fail_threshold` 的那一刻非同步發送一次 Telegram 通知，之後即使繼續失敗也靜音；成功清零時若之前已達門檻，再發一則「恢復」通知。通知發送失敗只記 log，不重試、不影響任務執行本身。
 
 **儀表板**（`/api/dashboard`）：`GET /stats`，回傳全站統計——啟用/停用任務數、近 24 小時執行次數與成功率、近 24 小時失敗次數 Top 5 任務、目前連續失敗中的任務清單；統計口徑與 `/tasks/:id/stats` 相同（只採計 `source=cron` 且為該次觸發最終結果的紀錄），即時 SQL 聚合，不做快取。
 
 **允許目標**（`/api/allowed-targets`）：`GET /`（所有登入者可看）、`POST /`（管理員，body `{pattern, note}`；格式錯誤 400、重複 409）、`DELETE /:id`（管理員）。規則見下方「安全性」。任務的 `GET` 回應多帶 `target_allowed`（不查 DNS 的快速判斷，`false` 代表確定不在清單上）。
 
-**通知設定狀態**（`/api/notify`）：`GET /config`，回傳 `{telegram_configured, slack_configured}` 兩個布林值，只看對應的 `.env` 欄位是否已填，不回傳任何 token/密碼本身；供前端在任務表單提醒使用者「勾了某管道但 `.env` 沒設定，通知不會送出」。
+**通知**（`/api/notify`）：`GET /config` 回傳 `{telegram_configured}`（只看 `.env` 有沒有填，不回傳 token），任務表單用它提醒「設了門檻但 Telegram 沒設定」；`POST /test`（管理員）同步送測試訊息到任務、安全兩個 topic（相同只送一次），失敗回 502 和原因。
+
+**帳號安全通知**（送到同一個 Telegram chat，都附 IP）：帳號 + IP 連續輸錯被鎖定、用備用碼通過 2FA、重新綁定 2FA、重新產生備用碼、新增 passkey、改自己的密碼、管理員建立帳號／給管理員權限／重設別人的密碼／重設別人的 2FA、透過邀請建立帳號。每次成功登入、登出、停用/刪除帳號、刪除 passkey 不通知（不會提高風險，或太吵）。`./admin` CLI 的操作不通知（有伺服器權限的人本來就能做任何事）。
+
+**升級**：這版的 `migrate` 會把沒勾 Telegram 的任務 `notify_fail_threshold` 歸零（維持不通知），然後刪掉 `notify_telegram`/`notify_slack` 欄位；只會做一次。
 
 ## 安全性
 

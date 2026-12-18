@@ -6,11 +6,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/q90016200/scheduler-go/config"
 	"github.com/q90016200/scheduler-go/internal/models"
+	"github.com/q90016200/scheduler-go/internal/notify"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
@@ -48,7 +50,7 @@ func (s *AuthService) Authenticate(username, password, ip string) (*models.User,
 	}
 	user, err := s.checkPassword(username, password)
 	if errors.Is(err, ErrInvalidCredentials) {
-		s.limiter.fail(key)
+		s.fail(username, ip)
 		return nil, err
 	}
 	if err != nil {
@@ -62,9 +64,16 @@ func (s *AuthService) Authenticate(username, password, ip string) (*models.User,
 
 // MFAFailed 兩步驟驗證碼錯誤，跟密碼錯誤算在同一個「帳號 + IP」額度裡；回傳是否已被鎖
 func (s *AuthService) MFAFailed(username, ip string) bool {
-	key := limiterKey(username, ip)
-	s.limiter.fail(key)
-	return s.limiter.locked(key)
+	return s.fail(username, ip)
+}
+
+// fail 記一次失敗；剛好這次被鎖時發安全通知（之後鎖定期間不會重複發）。回傳是否被鎖
+func (s *AuthService) fail(username, ip string) bool {
+	if !s.limiter.fail(limiterKey(username, ip)) {
+		return false
+	}
+	notify.Security(fmt.Sprintf("帳號 %s 連續輸錯 %d 次，已鎖定 %d 分鐘\nIP：%s", username, maxLoginFailures, int(loginLockFor.Minutes()), ip))
+	return true
 }
 
 // MFALocked 是否已因錯太多次被鎖
@@ -89,7 +98,7 @@ func (s *AuthService) VerifyPassword(username, password, ip string) error {
 	}
 	_, err := s.checkPassword(username, password)
 	if errors.Is(err, ErrInvalidCredentials) {
-		s.limiter.fail(key)
+		s.fail(username, ip)
 	}
 	return err
 }
@@ -222,7 +231,8 @@ func (l *loginLimiter) locked(key string) bool {
 	return e != nil && l.now().Before(e.lockedUntil)
 }
 
-func (l *loginLimiter) fail(key string) {
+// fail 記一次失敗，回傳這次是否觸發鎖定
+func (l *loginLimiter) fail(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -237,7 +247,9 @@ func (l *loginLimiter) fail(key string) {
 	if e.failures >= maxLoginFailures {
 		e.lockedUntil = now.Add(loginLockFor)
 		e.failures = 0
+		return true
 	}
+	return false
 }
 
 func (l *loginLimiter) reset(key string) {

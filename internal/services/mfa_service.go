@@ -138,13 +138,15 @@ func (s *MFAService) ConfirmEnroll(sess *models.Session, code string) ([]string,
 	return codes, err
 }
 
-// Verify 驗證 6 位數 TOTP 或備用碼。TOTP 同一個時間片段只能用一次；備用碼用過就作廢
-func (s *MFAService) Verify(userID, code string) error {
+// Verify 驗證 6 位數 TOTP 或備用碼。TOTP 同一個時間片段只能用一次；備用碼用過就作廢。
+// recovery 回報這次是不是用備用碼通過的（呼叫端要發安全通知）
+func (s *MFAService) Verify(userID, code string) (recovery bool, err error) {
 	code = strings.TrimSpace(code)
 	if len(code) == 6 && isDigits(code) {
-		return s.verifyTOTP(userID, code)
+		return false, s.verifyTOTP(userID, code)
 	}
-	return s.useRecoveryCode(userID, code)
+	err = s.useRecoveryCode(userID, code)
+	return err == nil, err
 }
 
 func (s *MFAService) verifyTOTP(userID, code string) error {
