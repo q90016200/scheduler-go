@@ -19,7 +19,7 @@ const form = reactive<UserWriteDTO>({
 const rules: FormRules<UserWriteDTO> = {
   user_name: [{ required: true, message: '請輸入使用者名稱', trigger: 'blur' }],
   password: [
-    { required: !props.initial, message: '請輸入密碼', trigger: 'blur' },
+    { required: true, message: '請輸入密碼', trigger: 'blur' },
     { min: 10, max: 72, message: '密碼長度須為 10-72 字', trigger: 'blur' },
   ],
 }
@@ -27,7 +27,7 @@ const rules: FormRules<UserWriteDTO> = {
 async function handleSubmit() {
   if (!(await formRef.value?.validate().catch(() => false))) return
   const payload = { ...form }
-  if (!payload.password) delete payload.password
+  if (props.initial) delete payload.password // 編輯不改密碼，改密碼走列上的「重設密碼」
   emit('submit', payload)
 }
 
@@ -39,8 +39,8 @@ defineExpose({ handleSubmit })
     <el-form-item label="使用者名稱" prop="user_name">
       <el-input v-model="form.user_name" />
     </el-form-item>
-    <el-form-item label="密碼" prop="password">
-      <el-input v-model="form.password" type="password" show-password :placeholder="initial ? '留空代表不變更' : ''" />
+    <el-form-item v-if="!initial" label="密碼" prop="password">
+      <el-input v-model="form.password" type="password" show-password />
     </el-form-item>
     <el-form-item label="狀態">
       <StatusSwitch v-model="form.status" />

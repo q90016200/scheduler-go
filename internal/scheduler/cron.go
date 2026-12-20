@@ -122,7 +122,6 @@ func (cs *CronScheduler) reconcile() {
 
 	var ids []string
 	err := cs.db.Model(&models.Task{}).Where("status = ?", models.STATUS_ENABLED).
-		Order("created_at ASC").
 		Pluck("id", &ids).Error
 	if err != nil {
 		cs.Log.Error(err, "reconcile: pluck enabled task ids err")
@@ -216,4 +215,21 @@ func (cs *CronScheduler) StopCronScheduler() {
 	cs.waitOrLog("進行中的 cron 任務", func() { <-ctx.Done() })
 	cs.waitOrLog("進行中的立即執行批次", cs.batchWG.Wait)
 	cs.closeRPCConns()
+}
+
+// NextRuns 從 from 起算 schedule 的下 n 次執行時間（unix 秒）。用與排程器相同的 cron.ParseStandard（含 CRON_TZ=）
+func NextRuns(schedule string, from time.Time, n int) ([]int64, error) {
+	sched, err := cron.ParseStandard(schedule)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]int64, 0, n)
+	for t := from; len(out) < n; {
+		t = sched.Next(t)
+		if t.IsZero() { // 沒有下一次（例如指定了不存在的日期）
+			break
+		}
+		out = append(out, t.Unix())
+	}
+	return out, nil
 }

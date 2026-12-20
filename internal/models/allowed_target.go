@@ -7,6 +7,19 @@ type AllowedTarget struct {
 	Note      string `json:"note" gorm:"size:255"`
 	CreatedBy string `json:"created_by" gorm:"size:20"` // 使用者名稱
 	CreatedAt int64  `json:"created_at" gorm:"autoCreateTime"`
+	TaskCount int    `json:"task_count" gorm:"-"` // 有多少任務的 endpoint 主機被這條規則涵蓋（列表時計算，不查 DNS）
+}
+
+// BlockedTask endpoint 不在允許清單上的任務摘要
+type BlockedTask struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// CheckTargetReq 即時檢查某個 endpoint 是否在允許清單上
+type CheckTargetReq struct {
+	Type     string `json:"type" validate:"required,oneof=http rpc"`
+	Endpoint string `json:"endpoint" validate:"required"`
 }
 
 type CreateAllowedTargetReq struct {

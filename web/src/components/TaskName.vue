@@ -31,7 +31,7 @@ defineProps<{ id: string; name?: string | null; group?: string | null; duplicate
   gap: 6px;
 }
 .name {
-  color: var(--text);
+  color: var(--ink);
   font-weight: 500;
   text-decoration: none;
 }
@@ -42,10 +42,10 @@ defineProps<{ id: string; name?: string | null; group?: string | null; duplicate
 }
 .short-id {
   font: 11px var(--mono);
-  color: var(--text-muted);
+  color: var(--mute);
 }
 .group {
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--mute);
 }
 </style>

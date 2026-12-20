@@ -170,6 +170,30 @@ func (ctrl *UserController) CreateInviteHandler(c *gin.Context) {
 	response.Success(c, gin.H{"token": token, "user_name": inv.UserName, "expires_at": inv.ExpiresAt}, "已建立邀請")
 }
 
+// ListInvitesHandler 列出未過期的邀請。不回傳 token 或其 hash；id 就是帳號名稱（DELETE 用）
+func (ctrl *UserController) ListInvitesHandler(c *gin.Context) {
+	invs, err := ctrl.services.UserService.ListInvites()
+	if err != nil {
+		failInternal(c, err, "取得邀請列表失敗")
+		return
+	}
+	out := make([]gin.H, 0, len(invs))
+	for _, inv := range invs {
+		out = append(out, gin.H{"id": inv.UserName, "name": inv.UserName, "is_admin": inv.IsAdmin,
+			"expires_at": inv.ExpiresAt, "created_by": inv.CreatedBy, "created_at": inv.CreatedAt})
+	}
+	response.Success(c, out, "成功")
+}
+
+// DeleteInviteHandler 撤銷邀請（id = 帳號名稱）
+func (ctrl *UserController) DeleteInviteHandler(c *gin.Context) {
+	if err := ctrl.services.UserService.DeleteInvite(c.Param("id")); err != nil {
+		failErr(c, err, "找不到這個邀請", "撤銷邀請失敗")
+		return
+	}
+	response.Success(c, gin.H{}, "已撤銷邀請")
+}
+
 func (ctrl *UserController) ResetMFAHandler(c *gin.Context) {
 	if isSelf(c) {
 		response.Fail(c, http.StatusBadRequest, "不能重設自己的兩步驟驗證，請到「帳號設定」重新綁定", nil)

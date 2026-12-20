@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -27,10 +28,39 @@ func NewAllowedTargetService(db *gorm.DB) *AllowedTargetService {
 	return &AllowedTargetService{db: db}
 }
 
-func (s *AllowedTargetService) List() ([]models.AllowedTarget, error) {
+// List 回傳清單（每條帶 task_count：有幾個任務的 endpoint 主機被它涵蓋）與 endpoint 不在清單上的任務。
+// 比對不查 DNS；任務量小，直接載入全部任務在記憶體比對
+func (s *AllowedTargetService) List() ([]models.AllowedTarget, []models.BlockedTask, error) {
 	var rows []models.AllowedTarget
-	err := s.db.Order("pattern").Find(&rows).Error
-	return rows, err
+	if err := s.db.Order("pattern").Find(&rows).Error; err != nil {
+		return nil, nil, err
+	}
+	var tasks []models.Task
+	if err := s.db.Select("id", "name", "type", "endpoint").Find(&tasks).Error; err != nil {
+		return nil, nil, err
+	}
+	blocked := []models.BlockedTask{}
+	for _, t := range tasks {
+		host, err := ssrf.TargetHost(t.Type, t.Endpoint)
+		if err != nil || !ssrf.LikelyAllowed(host) {
+			blocked = append(blocked, models.BlockedTask{ID: t.ID, Name: t.Name})
+			continue
+		}
+		for i := range rows {
+			if ssrf.PatternMatches(rows[i].Pattern, host) {
+				rows[i].TaskCount++
+			}
+		}
+	}
+	return rows, blocked, nil
+}
+
+// Check 即時檢查某個 endpoint 能不能用（建任務表單用）。不允許時回原因，允許時回空字串
+func (s *AllowedTargetService) Check(ctx context.Context, taskType, endpoint string) (bool, string) {
+	if err := checkTaskTarget(ctx, taskType, endpoint); err != nil {
+		return false, err.Error()
+	}
+	return true, ""
 }
 
 func (s *AllowedTargetService) Create(req models.CreateAllowedTargetReq, createdBy string) (*models.AllowedTarget, error) {

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/q90016200/scheduler-go/internal/ssrf"
 	"google.golang.org/grpc/connectivity"
@@ -84,5 +85,31 @@ func TestRPCConnCacheAndClose(t *testing.T) {
 	}
 	if _, err := cs.rpcConn("127.0.0.1:1"); err == nil {
 		t.Fatal("rpcConn after Stop should return an error")
+	}
+}
+
+func TestNextRuns(t *testing.T) {
+	from := time.Date(2026, 1, 1, 0, 2, 30, 0, time.UTC)
+	got, err := NextRuns("*/5 * * * *", from, 5)
+	if err != nil || len(got) != 5 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if want := time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC).Unix(); got[0] != want {
+		t.Errorf("first = %d, want %d", got[0], want)
+	}
+	if got[4]-got[0] != 4*300 {
+		t.Errorf("not 5 minutes apart: %v", got)
+	}
+	// CRON_TZ：台北 09:00 = UTC 01:00
+	got, err = NextRuns("CRON_TZ=Asia/Taipei 0 9 * * *", from, 1)
+	if err != nil || got[0] != time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC).Unix() {
+		t.Errorf("CRON_TZ: got %v, %v", got, err)
+	}
+	if _, err := NextRuns("not a cron", from, 5); err == nil {
+		t.Error("invalid schedule should error")
+	}
+	// 永遠不會觸發的日期：不能無窮迴圈
+	if got, err := NextRuns("0 0 31 2 *", from, 5); err != nil || len(got) != 0 {
+		t.Errorf("never-firing: got %v, %v", got, err)
 	}
 }

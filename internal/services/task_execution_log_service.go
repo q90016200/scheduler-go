@@ -20,23 +20,40 @@ var listExecutionLogsSortableFields = map[string]bool{
 	"started_at": true,
 }
 
-// ListLogs 依 task_id/task_name/group_id/status 篩選（可留空查全部），預設依開始時間新到舊排序，limit/offset 分頁
-func (s *TaskExecutionLogService) ListLogs(taskID, taskName, groupID, status, sortField, sortOrder string, limit, offset int) ([]models.TaskExecutionLog, int64, error) {
+// LogFilter ListLogs 的篩選條件，欄位留空代表不篩
+type LogFilter struct {
+	TaskID, TaskName, GroupID, Status string
+	Source                            string // cron / manual
+	RunID                             string // 某次觸發（含重試）的全部 attempt
+	FinalOnly                         bool   // 只要每次觸發的最後一筆
+}
+
+// ListLogs 依 task_id/task_name/group_id/status/source/run_id/final_only 篩選（可留空查全部），預設依開始時間新到舊排序，limit/offset 分頁
+func (s *TaskExecutionLogService) ListLogs(f LogFilter, sortField, sortOrder string, limit, offset int) ([]models.TaskExecutionLog, int64, error) {
 	var logs []models.TaskExecutionLog
 	query := s.db.Model(&models.TaskExecutionLog{})
-	if taskID != "" {
-		query = query.Where("task_execution_logs.task_id = ?", taskID)
+	if f.TaskID != "" {
+		query = query.Where("task_execution_logs.task_id = ?", f.TaskID)
 	}
-	if status != "" {
-		query = query.Where("task_execution_logs.status = ?", status)
+	if f.Status != "" {
+		query = query.Where("task_execution_logs.status = ?", f.Status)
 	}
-	if taskName != "" || groupID != "" {
+	if f.Source != "" {
+		query = query.Where("task_execution_logs.source = ?", f.Source)
+	}
+	if f.RunID != "" {
+		query = query.Where("task_execution_logs.run_id = ?", f.RunID)
+	}
+	if f.FinalOnly {
+		query = query.Where("task_execution_logs.is_final_attempt = ?", true)
+	}
+	if f.TaskName != "" || f.GroupID != "" {
 		query = query.Joins("JOIN tasks ON tasks.id = task_execution_logs.task_id")
-		if taskName != "" {
-			query = query.Where("tasks.name ILIKE ?", "%"+taskName+"%")
+		if f.TaskName != "" {
+			query = query.Where("tasks.name ILIKE ?", "%"+f.TaskName+"%")
 		}
-		if groupID != "" {
-			query = query.Where("tasks.group_id = ?", groupID)
+		if f.GroupID != "" {
+			query = query.Where("tasks.group_id = ?", f.GroupID)
 		}
 	}
 
@@ -45,7 +62,11 @@ func (s *TaskExecutionLogService) ListLogs(taskID, taskName, groupID, status, so
 		return nil, 0, err
 	}
 
-	order := orderBy(listExecutionLogsSortableFields, sortField, sortOrder, "started_at DESC")
+	fallback := "started_at DESC"
+	if f.RunID != "" { // 看某次觸發的重試過程：依嘗試順序
+		fallback = "attempt_number ASC"
+	}
+	order := orderBy(listExecutionLogsSortableFields, sortField, sortOrder, fallback)
 	err := query.Preload("Task.Group").Order(order).Limit(limit).Offset(offset).Find(&logs).Error
 	return logs, total, err
 }
@@ -82,21 +103,21 @@ func (s *TaskExecutionLogService) taskStatsQuery(taskID string) *gorm.DB {
 	return s.dashboardStatsQuery().Where("task_id = ?", taskID)
 }
 
-// GetTaskStats 任務執行儀表板小面板：近 30 天成功率／平均耗時，即時 SQL 聚合，不做 cache
+// GetTaskStats 任務執行儀表板小面板：近 30 天（依 started_at，走 (task_id, started_at) 索引）成功率／平均耗時，即時 SQL 聚合，不做 cache
 func (s *TaskExecutionLogService) GetTaskStats(taskID string) (*models.TaskStats, error) {
 	cutoff := time.Now().AddDate(0, 0, -30).Unix()
 
-	total30d, success30d, err := scanCountStats(s.taskStatsQuery(taskID).Where("created_at >= ?", cutoff))
-	if err != nil {
+	// 成功率與平均耗時合成一次掃描（原本兩條查詢各掃一遍近 30 天的列）
+	var agg struct {
+		Total, Success int64
+		AvgMs          float64
+	}
+	if err := s.taskStatsQuery(taskID).Where("started_at >= ?", cutoff).
+		Select("COUNT(*) AS total, COUNT(*) FILTER (WHERE status = ?) AS success, COALESCE(AVG((finished_at - started_at) * 1000), 0) AS avg_ms", models.EXEC_STATUS_SUCCESS).
+		Scan(&agg).Error; err != nil {
 		return nil, err
 	}
-
-	var avgDurationMs float64
-	if err := s.taskStatsQuery(taskID).Where("created_at >= ?", cutoff).
-		Select("COALESCE(AVG((finished_at - started_at) * 1000), 0)").
-		Scan(&avgDurationMs).Error; err != nil {
-		return nil, err
-	}
+	total30d, success30d, avgDurationMs := agg.Total, agg.Success, agg.AvgMs
 
 	var recentStatuses []string
 	if err := s.taskStatsQuery(taskID).Order("started_at DESC").Limit(10).

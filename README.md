@@ -47,7 +47,7 @@ schdule-go/
 │   ├── logger/             # 日誌記錄（stdout 彩色 / 檔案 JSON 分流，見下方「日誌與追蹤」）
 │   ├── response/           # API 回應封裝
 │   └── utils/              # 驗證器（validator.go）等公用工具
-├── web/                    # Vue3 + TypeScript + Vite 前端（獨立專案，見下方「前端開發」）
+├── web/                    # Vue3 + TypeScript + Vite + Element Plus 前端（見下方「前端」）
 ├── .dockerignore
 ├── .env                    # 環境變數配置（本機，不進版控）
 ├── .env.example            # 環境變數範本（cp 成 .env）
@@ -87,6 +87,8 @@ schdule-go/
 
    會自動建立/更新 `User`、`Session`、`UserTOTP`、`RecoveryCode`、`UserInvite`、`Passkey`、`AllowedTarget`、`Task`、`TaskGroup`、`TaskExecutionLog` 等表，schema 有異動時重跑即可。**每次更新版本都要先跑遷移再啟動**：缺表時伺服器會直接啟動失敗（例如 `relation "allowed_targets" does not exist`）。
 
+   **這一版的變更**：`task_execution_logs` 新增 `run_id` 欄位（一次觸發含重試共用，舊資料為空字串）並調整索引（新增 `(task_id, started_at)`、`batch_id` 改為 partial、刪除被取代的舊索引）。遷移是冪等的，重跑安全；但**資料量大時建索引（非 `CONCURRENTLY`）會鎖住該表寫入，請在離峰時段跑 migrate**，且必須先 migrate 再啟動新版（否則寫入執行紀錄會因缺 `run_id` 欄位失敗）。
+
    **建立第一個管理員**（系統沒有公開註冊，帳號只能由管理員或這個工具建立）：
 
    ```bash
@@ -95,7 +97,7 @@ schdule-go/
 
    第一次登入時會被要求綁定兩步驟驗證（所有帳號強制）：用手機的驗證器 App（Google Authenticator、Microsoft Authenticator、1Password 等）掃描 QR code，並保存 10 組備用碼。
 
-   登入後先到左側「**允許目標**」加上任務要打的網域或 IP（例如 `api.example.com`、`10.0.5.0/24`，要打本機就加 `127.0.0.1`）。**清單是空的時候，所有任務都會被擋下**。其他人用「使用者 → 邀請使用者」產生邀請連結加入。
+   登入後先到「**設定 → 允許目標**」加上任務要打的網域或 IP（例如 `api.example.com`、`10.0.5.0/24`，要打本機就加 `127.0.0.1`）。**清單是空的時候，所有任務都會被擋下**。其他人由管理員到「**設定 → 使用者**」產生邀請連結加入。
 
 4. **啟動後端**
 
@@ -107,7 +109,7 @@ schdule-go/
 
 5. **啟動前端**
 
-   參考下方「前端開發」段落，`cd web && npm install && npm run dev`，開發伺服器預設在 http://localhost:5173。
+   參考下方「前端」段落，`cd web && npm install && npm run dev`，開發伺服器預設在 http://localhost:5173。
 
 6. **執行測試**（選用）
 
@@ -115,7 +117,7 @@ schdule-go/
    go test ./...
    ```
 
-   涵蓋 `internal/scheduler`（cron 註冊與排程、HTTP 成功/重試判定、立即執行、清單變動後不沿用舊連線）、`internal/ssrf`（允許目標清單與連線檢查）、`internal/services`（登入鎖定、TOTP、備用碼、passkey 挑戰）、`internal/models`（headers 遮罩）、`internal/middleware`（IP 白名單）、`internal/notify`（錯誤訊息不洩漏 token）、`internal/router`（未登入回 401、跨站請求被擋）與 `pkg/utils`（驗證器）。排程相關程式碼可另外用 `go test -race ./internal/scheduler/...` 檢查併發安全。
+   涵蓋排程（cron 註冊、HTTP 成功/重試判定、立即執行、取消）、允許目標與連線檢查、登入/2FA/passkey、headers 遮罩、IP 白名單、通知（錯誤訊息不洩漏 token）、路由權限與驗證器。排程相關程式碼可另外跑 `go test -race ./internal/scheduler/...` 檢查併發安全。
 
 ## Docker 部署
 
@@ -166,7 +168,7 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 | `SESSION_MAX_AGE` | 登入 session 最長有效秒數，到期要重新登入 | `604800`（7 天） |
 | `COOKIE_SECURE` | session cookie 是否只走 HTTPS。純 http 環境要設 `false` | `true` |
 | `ALLOWED_CLIENT_IPS` | 允許連進來的來源 IP / CIDR（逗號分隔）；網頁與 API 都擋，`/healthz` 不擋。留空 = 不限制。格式錯誤會啟動失敗。被擋時頁面會顯示伺服器看到的 IP | 空 |
-| `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGINS` | Passkey 設定：網域（如 `scheduler.example.com`）與瀏覽器來源（如 `https://scheduler.example.com`，逗號分隔多個）。兩個都空 = 不提供 passkey；只設一個啟動失敗。瀏覽器只在 https 或 localhost 允許 passkey。RP ID 設定後不要改，改了已註冊的 passkey 全部失效 | 空 |
+| `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGINS` | Passkey 設定：網域（如 `scheduler.example.com`）與瀏覽器來源（如 `https://scheduler.example.com`，逗號分隔多個）。兩個都空 = 不提供 passkey；只設一個啟動失敗。瀏覽器只在 https 或 localhost 允許 passkey。RP ID 設定後不要改，改了已註冊的 passkey 全部失效。**本機測試**：`WEBAUTHN_RP_ID=localhost`、`WEBAUTHN_ORIGINS=http://localhost:8080,http://localhost:5173`（後端與 Vite dev server 兩個來源） | 空 |
 | `TRUSTED_PROXIES` | 信任的反向代理 IP / CIDR，只有它們送來的 `X-Forwarded-For` 才採用。留空 = 一律用 TCP 連線 IP（避免 header 被偽造） | 空 |
 | `EXECUTION_LOG_RETENTION_DAYS` | 任務執行紀錄保留天數，超過會被每日排程清除 | `120` |
 | `TIMEZONE` | 應用時區（IANA 名稱）。cron 排程、資料庫連線 `TimeZone`、日誌時間戳（`time.Local`）都以此為準，不受主機/容器本機時區影響；無效值會在啟動時 `log.Fatalf`。單一任務可在排程前加 `CRON_TZ=` 覆寫，如 `CRON_TZ=Asia/Tokyo 0 9 * * *` | `Asia/Taipei` |
@@ -191,29 +193,30 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 - `GET /me`（半登入可用）：目前使用者（含 `is_admin`、`mfa_state`；完整登入時另帶 `recovery_codes_left`）。
 - `POST /mfa/verify`（半登入可用）：body `{code}`，6 位數驗證碼或備用碼（`xxxxx-xxxxx`，不分大小寫）。成功後換一個新的完整登入 session。同一組驗證碼不能用兩次，備用碼用過即作廢。
 - `POST /mfa/enroll/start`（半登入可用）：產生新的 TOTP 金鑰，回 `{secret, otpauth_url, qr_code}`（`qr_code` 是 PNG data URL）。第一次綁定不需 body；已登入的人換手機重新綁定要帶 `{password, code}`。
-- `POST /mfa/enroll/confirm`（半登入可用）：body `{code}` 確認綁定，回 `{recovery_codes}`（10 組，只顯示這一次，舊的作廢）。第一次綁定成功即換成完整登入。綁定（含換手機）成功後，這個帳號其他裝置的登入全部作廢。帳號已經綁定時，「第一次綁定」的半登入 session 不能再用來綁（回 409 並作廢該 session），避免有人在使用者綁定前用密碼登入、等使用者綁好後再拿舊 session 蓋掉驗證器。
+- `POST /mfa/enroll/confirm`（半登入可用）：body `{code}` 確認綁定，回 `{recovery_codes}`（10 組，只顯示一次，舊的作廢）。第一次綁定成功即換成完整登入；綁定（含換手機）成功後，這個帳號其他裝置的登入全部作廢。帳號已綁定時，「第一次綁定」的半登入 session 不能再用（回 409）。
 - `POST /mfa/recovery-codes`：重新產生備用碼，body `{password, code}`。
 - `PUT /password`：改自己的密碼，body `{old_password, new_password}`；成功後其他裝置全部登出。
 - 沒有公開註冊：帳號由管理員邀請（建議）或在 `/api/users` 直接建立，第一個管理員用 `./admin create --admin <name>`。
 - 邀請：管理員只決定帳號名稱與角色，產生 `<網站>/invite#token=…` 連結（token 在 `#` 後面，瀏覽器不會送給伺服器，不會進 log；DB 只存 SHA-256）。24 小時內有效、只能用一次；同一個名稱重新邀請，舊連結就失效。對方開連結 → `POST /api/auth/invite/check {token}`（回帳號名稱）→ 設密碼 `POST /api/auth/invite/accept {token, password}` → 直接登入成「要綁 2FA」的狀態。伺服器上也可用 `./admin invite [--admin] <name>`（印出 `/invite#token=…`，前面接上網站網址）。
 
 **User**（`/api/users`，僅管理員）：
-- `GET /`（清單，可用 `name`（模糊比對）/`limit`/`offset`）、`GET /:id`、`POST /`、`PUT /:id`（`password` 留空代表不更改密碼）、`DELETE /:id`
+- `GET /`（清單，可用 `name`（模糊比對）/`limit`/`offset`）、`GET /:id`、`POST /`、`PUT /:id`（`password` 留空代表不更改密碼；前端的「重設密碼」按鈕就是帶新密碼呼叫它）、`DELETE /:id`
 - `PATCH /:id/status`（body 僅需 `{"status": "enabled"|"disabled"}`，只切換啟用狀態）
 - `POST /invites`（body `{user_name, is_admin}`）：建立邀請，回 `{token, user_name, expires_at}`。名稱已存在回 409。
+- `GET /invites`：列出未過期的邀請（`id` 就是帳號名稱，不回 token）；`DELETE /invites/:id`：以帳號名稱撤銷邀請。
 - `POST /:id/reset-mfa`：清掉該使用者的兩步驟驗證、備用碼與所有 session，下次登入要重新綁定（手機遺失時用）。不能重設自己的。也可在伺服器上用 `./admin reset-mfa <name>`。
-- `is_admin` 設定是否為管理員。密碼 10-72 字，以 bcrypt 雜湊儲存；`status` 沿用 Task/TaskGroup 共用的 `enabled`/`disabled` 慣例。
-- 停用、刪除或改密碼時，該使用者所有 session 立即失效。
+- 密碼 10-72 字，bcrypt 雜湊儲存。停用、刪除或改密碼時，該使用者所有 session 立即失效。
 - 不能停用/刪除自己，也不能在這裡改自己的密碼（走 `PUT /api/auth/password`）；任何讓系統沒有啟用中管理員的操作回 409。
 
 **Task**（`/api/tasks`）：
-- `GET /`（清單，可用 `status`/`group_id`/`name`（模糊比對）/`sort_field`/`sort_order`/`limit`/`offset` 查詢參數）；每筆任務會多帶 `next_run_at`（unix 秒，只有已啟用且成功掛上 cron job 的任務才有值，其餘為 `null`）
+- `GET /`（清單，可用 `status`/`group_id`（`none` = 未分組）/`type`（`http`/`rpc`）/`name`（模糊比對）/`sort_field`/`sort_order`/`limit`/`offset`）；每筆多帶 `next_run_at`（unix 秒，只有已啟用且已排程的任務有值，否則 `null`）、`recent_results`（最近 10 次排程觸發的最終結果 `success`/`failed`，由舊到新，沒有紀錄為 `[]`）、`target_allowed`（不查 DNS 的快速判斷，`false` = 確定不在允許清單）
 - `GET /:id`、`POST /`、`PUT /:id`（整包更新，`name`/`schedule`/`type`/`endpoint` 皆為必填）、`DELETE /:id`
-- `PATCH /:id/status`（body 僅需 `{"status": "enabled"|"disabled", "user_id": "..."}`，只切換啟用狀態，不需送整包任務資料）
-- `POST /:id/run`（立即執行，不受排程狀態影響；非同步觸發，呼叫後立刻回傳）。body 可選帶 `{"repeat": 1-50, "interval_ms": 100-60000}` 指定重複執行次數與每次呼叫的間隔毫秒數，省略時預設執行 1 次；同一任務同時只允許一個進行中的重複批次，重複觸發會回 409。中途某次執行失敗不會中斷剩下的次數，每次執行都各自寫入一筆執行紀錄。立即執行（手動觸發）不套用失敗通知門檻計數，避免測試時誤觸發通知。回應帶 `batch_id`，該批次寫出的每筆執行紀錄都帶同一個 `batch_id`。
+- `PATCH /:id/status`（body 僅需 `{"status": "enabled"|"disabled", "user_id": "..."}`，只切換啟用狀態）
+- `POST /cron/preview`（body `{schedule}`，回 `{next: [...]}` 未來 5 次執行時間；表達式錯誤回 400；任務表單的排程預覽用）
+- `POST /:id/run`（立即執行，不受排程狀態影響；非同步，立刻回傳 `batch_id`）。body 可選 `{"repeat": 1-50, "interval_ms": 100-60000}`，預設執行 1 次（每批可重複 1 到 50 次）；同一任務同時只允許一批（重複觸發回 409），全站同時最多 10 批（超過回 429）。中途某次失敗不會中斷剩下的次數；手動觸發不計入連續失敗門檻，不會誤發通知。
 - `GET /:id/run/:batch_id`（查詢立即執行批次進度：回 `{batch_id, running, logs}`；`running` 為 `false` 時 `logs` 保證已完整；不存在的 batch_id 回 `running=false`、`logs=[]`）
-- `DELETE /:id/run`（取消該任務目前進行中的重複批次；會立刻中斷正在進行中的那一發 HTTP/RPC 呼叫與剩餘的重試，不必等它自然逾時或重試跑完，中斷的那筆會記為失敗、錯誤訊息帶 `context canceled`；找不到進行中的批次回 404）
-- `GET /:id/stats`（單一任務執行儀表板小面板：近 30 天成功率 `success_rate_30d`、近 30 天平均耗時 `avg_duration_ms_30d`（毫秒）、最近 10 次中失敗次數 `recent_fail_count`；只採計排程自動觸發、且是該次觸發最終結果的紀錄，即時 SQL 聚合，不做快取）
+- `DELETE /:id/run`（取消該任務進行中的批次，立刻中斷正在進行的呼叫與剩餘重試；中斷的那筆記為失敗、錯誤訊息帶 `context canceled`；沒有進行中的批次回 404）
+- `GET /:id/stats`（近 30 天成功率 `success_rate_30d`、平均耗時 `avg_duration_ms_30d`、最近 10 次失敗數 `recent_fail_count`；只採計排程觸發的最終結果，即時 SQL 聚合）
 - 建立/更新時 `type` 限定 `http`/`rpc`、`schedule` 必須是合法的標準 cron 表達式，兩者驗證失敗會在寫入資料庫前被擋下（回 400），不會留下無法排程的孤兒資料。
 - 任務新增以下欄位（皆選填，有預設值）：
   - `retry_count`（0-5，失敗時額外重試次數）、`retry_delay_ms`（0-30000，每次重試間隔毫秒，固定值不做指數退避）
@@ -222,30 +225,28 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
   - `success_status_codes`（僅 http 任務；逗號分隔的狀態碼或類別，如 `200,201,2xx`，最多 100 字元。留空沿用預設：HTTP 400 以下視為成功。有設定時，符合者即成功（可把 `404` 之類設為成功）；不符合者失敗，其中 5xx 仍可重試、其餘不重試）
   - `notify_fail_threshold`（1-20，連續失敗達此次數發一次 Telegram 失敗通知，之後靜音，成功時再發一次恢復通知；0 表示不通知）
 
-**TaskGroup**（`/api/tasks/group`）：`GET /`（可用 `status`/`name`/`sort_field`/`sort_order`/`limit`/`offset`）、`GET /:id`、`POST /`、`PUT /:id`、`DELETE /:id`。將群組 `PUT` 成 `disabled`，或直接 `DELETE` 群組，都會連動把該群組底下仍為 `enabled` 的任務改成 `disabled` 並取消排程（`DELETE` 的回應會帶 `deactivated_tasks: [{id, name}]`，供前端提示使用者哪些任務被停用了）；改回 `enabled` 不會自動恢復子任務，需個別開啟。刪除群組不會刪除底下的任務，只會解除關聯（任務的 `group_id` 變成 `null`）——前端刪除前的確認對話框會列出底下所有任務（含已停用）的總數與名稱，避免使用者不知道這件事。
+**TaskGroup**（`/api/tasks/group`）：`GET /`（可用 `status`/`name`/`sort_field`/`sort_order`/`limit`/`offset`；每筆多帶 `task_count`，含所有狀態的任務數）、`GET /:id`、`POST /`、`PUT /:id`、`DELETE /:id`。群組 `PUT` 成 `disabled` 或 `DELETE`，都會把底下仍為 `enabled` 的任務改成 `disabled` 並取消排程（`DELETE` 回應帶 `deactivated_tasks: [{id, name}]`）；改回 `enabled` 不會自動恢復子任務。刪除群組不會刪任務，只會讓它們的 `group_id` 變 `null`。
 
-**執行紀錄**（`/api/tasks/logs`）：`GET /`（可用 `task_id`/`task_name`/`group_id` 篩選，`limit`/`offset` 分頁，回傳每筆會帶 `task.name`/`task.group.name`）、`GET /:id`（同樣帶 `task` 資訊）。刪除任務會連動刪除其執行紀錄（外鍵 `ON DELETE CASCADE`）。每筆紀錄多帶：
+**執行紀錄**（`/api/tasks/logs`）：`GET /`（可用 `task_id`/`task_name`/`group_id`/`source`（`cron`/`manual`）/`run_id`/`final_only=true`（只看每次觸發的最終結果）篩選，`limit`/`offset` 分頁，每筆帶 `task.name`/`task.group.name`）、`GET /:id`。刪除任務會連動刪除其紀錄。每筆紀錄的欄位：
 - `source`（`cron`/`manual`，區分是排程自動觸發還是立即執行手動觸發）
-- `batch_id`（立即執行的批次 id；排程觸發為空字串。此欄位需先跑 `go run cmd/migrate/migrate.go` 才會存在，未遷移就啟動新版會導致執行紀錄寫入失敗）
-- `attempt_number`（第幾次嘗試，第一次是 1）、`is_final_attempt`（是否為這次觸發（含所有重試）的最後一筆；設有 `retry_count` 的任務失敗重試時，每次嘗試各存一筆，只有最後一筆會是 `true`）
+- `batch_id`（立即執行的批次 id；排程觸發為空字串）、`run_id`（一次觸發含所有重試共用的 id，cron 與立即執行都有；升級前的舊資料為空字串）
+- `attempt_number`（第幾次嘗試，從 1 開始）、`is_final_attempt`（是否為該次觸發（含重試）的最後一筆；有設重試的任務每次嘗試各存一筆，只有最後一筆為 `true`）
 
-**失敗重試與通知**：任務失敗（網路錯誤/逾時/HTTP 5xx）時依 `retry_count`/`retry_delay_ms` 重試；HTTP 4xx 與參數格式錯誤（例如 method/payload 格式不對）視為不可重試，直接判定為這次觸發的最終結果。只有排程自動觸發（`source=cron`）的最終結果才會累加/清零任務的連續失敗次數：失敗 +1、成功清零；連續失敗次數剛好等於 `notify_fail_threshold` 的那一刻非同步發送一次 Telegram 通知，之後即使繼續失敗也靜音；成功清零時若之前已達門檻，再發一則「恢復」通知。通知發送失敗只記 log，不重試、不影響任務執行本身。
+**失敗重試與通知**：網路錯誤/逾時/HTTP 5xx 依 `retry_count`/`retry_delay_ms` 重試，HTTP 4xx 與格式錯誤不重試。只有排程觸發的最終結果會累計連續失敗次數（失敗 +1、成功清零）；剛好等於 `notify_fail_threshold` 時發一次 Telegram 失敗通知，之後靜音，恢復成功時再發一則恢復通知。通知失敗只記 log，不影響任務。
 
-**儀表板**（`/api/dashboard`）：`GET /stats`，回傳全站統計——啟用/停用任務數、近 24 小時執行次數與成功率、近 24 小時失敗次數 Top 5 任務、目前連續失敗中的任務清單；統計口徑與 `/tasks/:id/stats` 相同（只採計 `source=cron` 且為該次觸發最終結果的紀錄），即時 SQL 聚合，不做快取。
+**儀表板**（`/api/dashboard`）：`GET /stats`，全站統計——啟用/停用任務數、近 24 小時執行次數與成功率、失敗次數 Top 5、目前連續失敗中的任務；口徑同 `/tasks/:id/stats`，即時聚合不做快取。
 
-**允許目標**（`/api/allowed-targets`）：`GET /`（所有登入者可看）、`POST /`（管理員，body `{pattern, note}`；格式錯誤 400、重複 409）、`DELETE /:id`（管理員）。規則見下方「安全性」。任務的 `GET` 回應多帶 `target_allowed`（不查 DNS 的快速判斷，`false` 代表確定不在清單上）。
+**允許目標**（`/api/allowed-targets`）：`GET /` 回 `{targets, blocked_tasks}`（所有登入者可看；每筆規則帶 `task_count`＝被它涵蓋的任務數，`blocked_tasks` 是目前被擋的任務）、`POST /check`（body `{type, endpoint}`，回 `{allowed, error}`，任務表單即時檢查用，所有登入者可用）、`POST /`（管理員，body `{pattern, note}`；格式錯誤 400、重複 409）、`DELETE /:id`（管理員）。規則見下方「安全性」。
 
 **通知**（`/api/notify`）：`GET /config` 回傳 `{telegram_configured}`（只看 `.env` 有沒有填，不回傳 token），任務表單用它提醒「設了門檻但 Telegram 沒設定」；`POST /test`（管理員）同步送測試訊息到任務、安全兩個 topic（相同只送一次），失敗回 502 和原因。
 
 **帳號安全通知**（送到同一個 Telegram chat，都附 IP）：帳號 + IP 連續輸錯被鎖定、用備用碼通過 2FA、重新綁定 2FA、重新產生備用碼、新增 passkey、改自己的密碼、管理員建立帳號／給管理員權限／重設別人的密碼／重設別人的 2FA、透過邀請建立帳號。每次成功登入、登出、停用/刪除帳號、刪除 passkey 不通知（不會提高風險，或太吵）。`./admin` CLI 的操作不通知（有伺服器權限的人本來就能做任何事）。
 
-**升級**：這版的 `migrate` 會把沒勾 Telegram 的任務 `notify_fail_threshold` 歸零（維持不通知），然後刪掉 `notify_telegram`/`notify_slack` 欄位；只會做一次。
-
 ## 安全性
 
-- **允許目標清單**：`http`/`rpc` 任務只能連到管理員在「允許目標」頁（`/api/allowed-targets`）列出的目標，**清單為空時所有任務都會被擋**。格式：`api.example.com`（只含該網域）、`*.example.com`（所有子網域，不含 example.com 本身）比對網址上的主機名稱；`10.0.5.0/24`、`10.0.5.3` 比對實際連到的 IP。雲端 metadata（`169.254.0.0/16`、`fd00:ec2::254`、`100.100.100.200`）、link-local、multicast、`0.0.0.0` **永遠禁止**，寫進清單也沒用；本機（`127.0.0.1`）只有清單用 IP 明寫才放行，網域名稱解析到本機一律擋。檢查在實際連線當下、對已解析出的 IP 進行（不受 DNS rebinding 影響），HTTP 每一次轉址都會再檢查；HTTP 不沿用連線（keep-alive 關閉），gRPC 快取連線在清單變動後會重連，所以移出清單立即生效。建立/修改任務時也會先檢查一次，不在清單上回 400。
-- **Passkey**：設定 `WEBAUTHN_*` 後，使用者可在「帳號設定」新增 passkey（要先輸入密碼 + 驗證碼），之後登入頁按「用 passkey 登入」，不用輸入帳號、密碼與驗證碼（passkey 本身要求解鎖裝置，所以算完整登入）。計數器倒退（疑似被複製）會拒絕；管理員重設某人的 2FA 時，他的 passkey 也一起刪除。API：`GET /api/auth/passkey/enabled`、`POST /api/auth/passkey/login/{begin,finish}`（不需登入），`GET /api/auth/passkeys`、`POST /api/auth/passkeys/register/{begin,finish}`、`DELETE /api/auth/passkeys/:id`（需登入）。
-- **登入**：伺服器端 session（登出、停用帳號立即生效），沒有公開註冊。所有帳號強制兩步驟驗證（TOTP），金鑰以 AES-GCM 加密後存放（金鑰由 `APP_SECRET` 經 HKDF 推導），備用碼只存 SHA-256。會改資料的請求用標準庫 `http.CrossOriginProtection` 擋跨站請求（CSRF）。
+- **允許目標清單**：`http`/`rpc` 任務只能連到管理員在「設定 → 允許目標」列出的目標，**清單為空時所有任務都會被擋**。格式：`api.example.com`（只含該網域）、`*.example.com`（所有子網域，不含 example.com 本身）比對網址上的主機名稱；`10.0.5.0/24`、`10.0.5.3` 比對實際連到的 IP。雲端 metadata（`169.254.0.0/16`、`fd00:ec2::254`、`100.100.100.200`）、link-local、multicast、`0.0.0.0` **永遠禁止**；本機（`127.0.0.1`）只有清單用 IP 明寫才放行，網域解析到本機一律擋。檢查在實際連線當下對解析後的 IP 進行（不受 DNS rebinding 影響），轉址也會再檢查；移出清單立即生效。建立/修改任務時也會先檢查，不在清單上回 400。
+- **Passkey**：設定 `WEBAUTHN_*` 後，使用者可在「設定 → 帳號」新增 passkey（要先輸入密碼 + 驗證碼），之後登入頁按「用 passkey 登入」即可，不用輸入帳號、密碼與驗證碼（passkey 要求解鎖裝置，所以算完整登入）。管理員重設某人的 2FA 時，他的 passkey 也一起刪除。API：`GET /api/auth/passkey/enabled`、`POST /api/auth/passkey/login/{begin,finish}`（不需登入），`GET /api/auth/passkeys`、`POST /api/auth/passkeys/register/{begin,finish}`、`DELETE /api/auth/passkeys/:id`（需登入）。
+- **登入**：伺服器端 session（登出、停用帳號立即生效），所有帳號強制 TOTP 兩步驟驗證（金鑰以 AES-GCM 加密，備用碼只存 SHA-256），改資料的請求用 `http.CrossOriginProtection` 擋跨站請求。
 - **來源 IP 白名單**：`ALLOWED_CLIENT_IPS`（見環境變數）。被鎖在外面時，清空該變數或加上正確 IP 後重啟即可；`./admin` 直接連資料庫，不受白名單影響。
 
 ## 日誌與追蹤
@@ -256,15 +257,26 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 - 輸出等級由 `LOG_LEVEL` 環境變數控制（見上方環境變數表）。
 - 5xx 錯誤後端不回傳內部錯誤細節（只寫進日誌），前端的錯誤提示會附上 `（trace: xxx）`，回報問題時提供此值即可用上面的 `jq` 指令查到對應日誌。
 
-## 前端開發
+## 前端
 
 ```bash
 cd web
 npm install
 npm run dev      # 開發伺服器，透過 vite.config.ts 的 proxy 打後端 /api（後端埠設定於 web/.env.development 的 VITE_BACKEND_PORT）
-npm run build    # 產出 web/dist，供 Go 後端同源服務
+npm run build    # 產出 web/dist，供 Go 後端同源服務（含 vue-tsc 型別檢查）
 ```
 
-正式部署：`cd web && npm run build` 產出 `web/dist/`，與 Go 執行檔放在同一相對路徑下啟動（`go run main.go` 或編譯後的 binary），`internal/router/router.go` 會直接服務這個資料夾並提供 SPA fallback，不需要額外的 nginx。開發模式下 Vite dev server 也透過 proxy 讓瀏覽器端請求保持同源，因此整個專案不需要 CORS middleware。
+正式部署只要 `npm run build`，Go 執行檔會直接服務 `web/dist/` 並提供 SPA fallback，不需要 nginx，也不需要 CORS。
 
-首頁為 `/dashboard`（全站儀表板），任務清單頁每 120 秒、其餘清單頁與詳情頁每 30 秒自動背景刷新（不會蓋整頁 loading，靜默換資料），可在導覽列右上角的開關關閉，設定存在瀏覽器 `localStorage`、全站共用。
+**頁面**（左側導覽 4 項）：
+
+| 導覽 | 路徑 | 說明 |
+|---|---|---|
+| 總覽 | `/dashboard` | 全站儀表板（首頁） |
+| 任務 | `/tasks` | 清單，左側是群組篩選（群組的新增/編輯/刪除也在這裡）；篩選條件會同步到網址。新增/編輯是整頁表單 `/tasks/new`、`/tasks/:id/edit`（即時檢查 endpoint 是否在允許清單、預覽未來 5 次執行時間）。詳情 `/tasks/:id`（概覽）與 `/tasks/:id/logs`（該任務的執行紀錄） |
+| 執行紀錄 | `/executions` | 預設只看每次觸發的最終結果，展開可看全部重試嘗試，點開看完整輸出 |
+| 設定 | `/settings/…` | `users` 使用者與邀請（管理員）、`targets` 允許目標、`notify` 通知、`account` 帳號（改密碼、備用碼、換手機、passkey） |
+
+使用者列表每列有獨立的「重設密碼」按鈕（編輯對話框不含密碼欄）。舊路徑（`/groups`、`/users`、`/allowed-targets`、`/account`）會自動導向新位置。
+
+「立即執行」開啟側邊抽屜，換頁後仍會持續輪詢進度，左側導覽會顯示「N 批執行中」。可在導覽列切換淺色/深色主題（記在瀏覽器 `localStorage`）。清單與詳情頁會自動背景刷新（任務清單 120 秒、其餘 30 秒，不蓋 loading），導覽列的開關可關閉，全站共用。

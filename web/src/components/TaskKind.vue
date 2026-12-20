@@ -20,7 +20,7 @@ defineProps<{ type: string; method: string }>()
   font: 500 11px/1 var(--mono);
 }
 .kind-type {
-  --c: var(--text-muted);
+  --c: var(--mute);
   padding: 3px 6px;
   border-radius: 4px;
   color: var(--c);
@@ -37,7 +37,7 @@ defineProps<{ type: string; method: string }>()
 }
 .kind-method {
   font-weight: 700;
-  color: var(--text-muted);
+  color: var(--mute);
 }
 .m-get {
   color: var(--m-get);

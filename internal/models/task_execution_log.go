@@ -3,22 +3,28 @@ package models
 const EXEC_STATUS_SUCCESS = "success"
 const EXEC_STATUS_FAILED = "failed"
 
-// TaskExecutionLog 任務執行紀錄 (task_execution_logs)
+// TaskExecutionLog 任務執行紀錄 (task_execution_logs)。
+// 索引（每次執行都會寫入，所以刻意精簡；在大表上 CREATE INDEX 會鎖表，請離峰執行 cmd/migrate）：
+//   - idx_exec_logs_task_started (task_id, started_at)：單任務紀錄列表（依 started_at 倒序）、任務統計與 recent_results
+//     （source/is_final_attempt 在同一任務的連續區段內過濾）、刪任務時 FK CASCADE 的子表掃描。取代舊的單欄 task_id 與 partial idx_exec_logs_cron_final
+//   - started_at：全站紀錄列表排序；created_at：每日保留期清除；idx_exec_logs_stats：全站儀表板 24h 聚合
+//   - run_id：依觸發查全部 attempt；idx_exec_logs_batch：只有「立即執行」才有 batch_id，partial 避免 cron 每筆都寫一份空字串索引項
 type TaskExecutionLog struct {
 	ID         string `json:"id" gorm:"column:id;primaryKey;size:20"`
-	TaskID     string `json:"task_id" gorm:"column:task_id;size:20;index"`
+	TaskID     string `json:"task_id" gorm:"column:task_id;size:20;index:idx_exec_logs_task_started,priority:1"`
 	Status     string `json:"status" gorm:"column:status;size:10"` // 'success', 'failed'
-	StartedAt  int64  `json:"started_at" gorm:"column:started_at;index"`
+	StartedAt  int64  `json:"started_at" gorm:"column:started_at;index;index:idx_exec_logs_task_started,priority:2"`
 	FinishedAt int64  `json:"finished_at" gorm:"column:finished_at"`
 	Output     string `json:"output" gorm:"column:output;type:jsonb"`
 	ErrMessage string `json:"error_message" gorm:"column:error_message"`
 	CreatedAt  int64  `json:"created_at" gorm:"column:created_at;autoCreateTime;<-:create;index;index:idx_exec_logs_stats,priority:3"`
 	Task       *Task  `json:"task,omitempty" gorm:"foreignKey:TaskID;references:ID;constraint:OnDelete:CASCADE"`
 
-	Source         string `json:"source" gorm:"column:source;size:10;index:idx_exec_logs_stats,priority:1"`             // "cron" / "manual"
-	BatchID        string `json:"batch_id" gorm:"column:batch_id;size:20;index"`                                        // 「立即執行」批次 id，cron 來源為空字串
-	AttemptNumber  int    `json:"attempt_number" gorm:"column:attempt_number"`                                          // 第幾次嘗試，第一次是 1
-	IsFinalAttempt bool   `json:"is_final_attempt" gorm:"column:is_final_attempt;index:idx_exec_logs_stats,priority:2"` // 這次觸發（含所有重試）的最後一筆記錄
+	Source         string `json:"source" gorm:"column:source;size:10;index:idx_exec_logs_stats,priority:1"`               // "cron" / "manual"
+	BatchID        string `json:"batch_id" gorm:"column:batch_id;size:20;index:idx_exec_logs_batch,where:batch_id <> ''"` // 「立即執行」批次 id，cron 來源為空字串
+	RunID          string `json:"run_id" gorm:"column:run_id;size:20;index"`                                              // 一次觸發（含所有重試）共用的 id，cron 與立即執行都有；舊資料為空字串
+	AttemptNumber  int    `json:"attempt_number" gorm:"column:attempt_number"`                                            // 第幾次嘗試，第一次是 1
+	IsFinalAttempt bool   `json:"is_final_attempt" gorm:"column:is_final_attempt;index:idx_exec_logs_stats,priority:2"`   // 這次觸發（含所有重試）的最後一筆記錄
 }
 
 const (

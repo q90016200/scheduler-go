@@ -29,6 +29,9 @@ func main() {
 	if err := dropNotifyChannelColumns(db); err != nil {
 		log.Fatalf("Failed to migrate notify columns: %v", err)
 	}
+	if err := dropObsoleteExecLogIndexes(db); err != nil {
+		log.Fatalf("Failed to drop obsolete indexes: %v", err)
+	}
 	fmt.Println("Database migrations completed.")
 }
 
@@ -53,4 +56,20 @@ func dropNotifyChannelColumns(db *gorm.DB) error {
 		}
 		return nil
 	})
+}
+
+// dropObsoleteExecLogIndexes AutoMigrate 不會刪舊索引。task_execution_logs 的索引調整後，下列舊索引已被取代：
+//   - idx_task_execution_logs_task_id：被 idx_exec_logs_task_started (task_id, started_at) 涵蓋
+//   - idx_exec_logs_cron_final：partial index，量測顯示 (task_id, started_at) 已足夠，且它最大（約 124MB）、每筆 cron 寫入都要維護
+//   - idx_task_execution_logs_batch_id：cron 的 batch_id 全是空字串，改成 partial idx_exec_logs_batch
+//
+// DROP INDEX IF EXISTS 冪等；新索引由前面的 AutoMigrate 先建好，所以刪除期間查詢不會沒有索引可用。
+// 注意：AutoMigrate 在大表上建新索引（CREATE INDEX，非 CONCURRENTLY）會鎖寫入，請離峰執行
+func dropObsoleteExecLogIndexes(db *gorm.DB) error {
+	for _, idx := range []string{"idx_task_execution_logs_task_id", "idx_exec_logs_cron_final", "idx_task_execution_logs_batch_id"} {
+		if err := db.Exec("DROP INDEX IF EXISTS " + idx).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }

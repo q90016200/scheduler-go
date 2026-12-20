@@ -2,22 +2,21 @@
   --sans: -apple-system, 'SF Pro Text', 'PingFang TC', 'Noto Sans TC', system-ui, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
 
-  /* 控制台 + liquid-glass tokens — light */
-  --text: oklch(0.24 0.02 260);
-  --text-muted: oklch(0.48 0.02 260);
-  --accent: oklch(0.55 0.19 258);
-  --accent-soft: oklch(0.55 0.19 258 / 0.12);
-  --danger: oklch(0.55 0.18 25);
-  --glass-bg: oklch(1 0 0 / 0.55);
-  --glass-bg-strong: oklch(1 0 0 / 0.82);
-  --glass-border: oklch(1 0 0 / 0.65);
-  --glass-shadow: oklch(0.3 0.03 260 / 0.12);
-  --glass-blur: blur(20px) saturate(180%);
-  --md-surface: #F9F9FF; /* M3 surface (light) */
-  --grid-dot: oklch(0.3 0.03 260 / 0.08);
-  --line: oklch(0.3 0.02 260 / 0.1);
-  --radius-lg: 16px;
-  --radius-md: 12px;
+  /* 清爽（淺色） */
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --line: #e3e6eb;
+  --ink: #111827;
+  --mute: #566070;
+  --accent: #4338ca;
+  --accent-bg: #eef0fb;
+  --ok: #0f766e;
+  --ok-bg: #e3f3f0;
+  --ok-ink: #0b5f58;
+  --bad: #ea580c;
+  --bad-bg: #fdece2;
+  --bad-ink: #a33a08;
+  --radius: 8px;
 
   /* 任務類型與 HTTP method 配色（TaskKind.vue） */
   --kind-http: oklch(0.55 0.16 245);
@@ -29,55 +28,56 @@
   --m-delete: oklch(0.55 0.19 25);
 
   font: 14px/1.5 var(--sans);
-  color-scheme: light dark;
-  color: var(--text);
+  color-scheme: light;
+  color: var(--ink);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 
-  /* Element Plus theming */
+  /* Element Plus */
   --el-font-family: var(--sans);
-  --el-border-radius-base: 8px;
+  --el-border-radius-base: var(--radius);
   --el-border-radius-small: 6px;
-
-  --el-color-primary: var(--accent);
-  --el-color-primary-light-3: color-mix(in oklch, var(--accent) 75%, white);
-  --el-color-primary-light-5: color-mix(in oklch, var(--accent) 55%, white);
-  --el-color-primary-light-7: color-mix(in oklch, var(--accent) 35%, white);
-  --el-color-primary-light-8: color-mix(in oklch, var(--accent) 25%, white);
-  --el-color-primary-light-9: color-mix(in oklch, var(--accent) 12%, white);
-  --el-color-primary-dark-2: color-mix(in oklch, var(--accent) 80%, black);
-
-  --el-text-color-primary: var(--text);
-  --el-text-color-regular: var(--text);
-  --el-text-color-secondary: var(--text-muted);
-
-  --el-bg-color: var(--glass-bg);
-  --el-bg-color-overlay: var(--glass-bg-strong);
-  --el-bg-color-page: transparent;
-  --el-fill-color-blank: var(--glass-bg);
-  --el-fill-color-light: oklch(1 0 0 / 0.35);
-  --el-fill-color-lighter: oklch(1 0 0 / 0.25);
-
-  --el-border-color: var(--glass-border);
+  --el-color-primary: #4338ca;
+  --el-color-primary-light-3: #7a72da;
+  --el-color-primary-light-5: #a19be7;
+  --el-color-primary-light-7: #c8c4f0;
+  --el-color-primary-light-8: #dad7f5;
+  --el-color-primary-light-9: #eef0fb;
+  --el-color-primary-dark-2: #362ea1;
+  --el-color-danger: var(--bad);
+  --el-color-success: var(--ok);
+  --el-color-warning: #b45309;
+  --el-text-color-primary: var(--ink);
+  --el-text-color-regular: var(--ink);
+  --el-text-color-secondary: var(--mute);
+  --el-bg-color: var(--panel);
+  --el-bg-color-overlay: var(--panel);
+  --el-bg-color-page: var(--bg);
+  --el-fill-color-blank: var(--panel);
+  --el-fill-color-light: #f1f3f6;
+  --el-fill-color-lighter: #f7f8fa;
+  --el-border-color: #d0d5dd;
   --el-border-color-light: var(--line);
   --el-border-color-lighter: var(--line);
 }
 
 html.dark {
-  --text: oklch(0.92 0.005 260);
-  --text-muted: oklch(0.68 0.01 260);
-  --accent: oklch(0.75 0.15 258);
-  --accent-soft: oklch(0.75 0.15 258 / 0.16);
-  --danger: oklch(0.68 0.17 25);
-  --glass-bg: oklch(0.3 0.012 260 / 0.55);
-  --glass-bg-strong: oklch(0.25 0.014 260 / 0.88);
-  --glass-border: oklch(1 0 0 / 0.12);
-  --glass-shadow: oklch(0 0 0 / 0.4);
-  --md-surface: #111318; /* M3 surface (dark) */
-  --grid-dot: oklch(1 0 0 / 0.06);
-  --line: oklch(1 0 0 / 0.08);
+  color-scheme: dark;
+  --bg: #0d1117;
+  --panel: #161b22;
+  --line: #2a313c;
+  --ink: #e6edf3;
+  --mute: #9ca7b5;
+  --accent: #2dd4bf;
+  --accent-bg: #123733;
+  --ok: #2dd4bf;
+  --ok-bg: #0f2d2a;
+  --ok-ink: #5eead4;
+  --bad: #fb923c;
+  --bad-bg: #3b200d;
+  --bad-ink: #fdba74;
+  --radius: 6px;
 
   --kind-http: oklch(0.74 0.12 245);
   --kind-rpc: oklch(0.74 0.15 300);
@@ -87,32 +87,41 @@ html.dark {
   --m-patch: oklch(0.78 0.1 195);
   --m-delete: oklch(0.7 0.17 25);
 
-  --el-color-primary-light-3: color-mix(in oklch, var(--accent) 75%, black);
-  --el-color-primary-light-5: color-mix(in oklch, var(--accent) 55%, black);
-  --el-color-primary-light-7: color-mix(in oklch, var(--accent) 35%, black);
-  --el-color-primary-light-8: color-mix(in oklch, var(--accent) 25%, black);
-  --el-color-primary-light-9: color-mix(in oklch, var(--accent) 12%, black);
-  --el-color-primary-dark-2: color-mix(in oklch, var(--accent) 70%, white);
-
-  --el-fill-color-light: oklch(1 0 0 / 0.06);
-  --el-fill-color-lighter: oklch(1 0 0 / 0.04);
+  --el-color-primary: #2dd4bf;
+  --el-color-primary-light-3: #2aa797;
+  --el-color-primary-light-5: #247d71;
+  --el-color-primary-light-7: #1c534c;
+  --el-color-primary-light-8: #173f3b;
+  --el-color-primary-light-9: #123733;
+  --el-color-primary-dark-2: #5eead4;
+  --el-color-warning: #fbbf24;
+  --el-fill-color-light: #1d242d;
+  --el-fill-color-lighter: #181e26;
+  --el-border-color: #384250;
 }
 
-/* 背景：Material 3 surface（用 Material Theme Builder 以藍色 seed 產生的 tonal palette，跟 --accent 同色系），
-   純色、無漸層；保留很淡的點陣網格，讓 liquid-glass 的邊緣折射仍看得出來 */
+/* 深色主色很亮，主按鈕文字要用深色才有足夠對比 */
+html.dark .el-button--primary:not(.is-link):not(.is-text) {
+  --el-button-text-color: #05221f;
+  --el-button-hover-text-color: #05221f;
+  --el-button-active-text-color: #05221f;
+  --el-button-disabled-text-color: #3b6a64;
+}
+
 body {
   margin: 0;
   min-height: 100svh;
-  background:
-    radial-gradient(circle, var(--grid-dot) 1px, transparent 1.2px) 0 0 / 22px 22px,
-    var(--md-surface);
-  background-attachment: fixed;
+  background: var(--bg);
+}
+#app {
+  min-height: 100svh;
 }
 
 h1,
-h2 {
+h2,
+h3 {
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--ink);
   text-wrap: balance;
 }
 h1 {
@@ -121,19 +130,29 @@ h1 {
   margin: 0;
 }
 h2 {
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1.3;
   margin: 0 0 12px;
 }
 p {
   margin: 0;
 }
-
-.mono {
+a {
+  color: var(--accent);
+}
+code {
   font-family: var(--mono);
   font-size: 12px;
 }
 
+/* 數字、cron、ID、耗時、狀態碼一律等寬 */
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
 pre {
   white-space: pre-wrap;
   word-break: break-all;
@@ -141,11 +160,7 @@ pre {
   font: 12px var(--mono);
 }
 
-#app {
-  min-height: 100svh;
-}
-
-/* ---- 頁面骨架：每個 view 用 .page > .page-head + 內容 ---- */
+/* ---- 頁面骨架 ---- */
 .page {
   display: grid;
   gap: 16px;
@@ -167,7 +182,7 @@ pre {
 }
 .page-head .meta,
 .muted {
-  color: var(--text-muted);
+  color: var(--mute);
   font-size: 12px;
 }
 .toolbar {
@@ -179,22 +194,51 @@ pre {
 .filters {
   margin-bottom: 12px;
 }
-.num {
-  font-variant-numeric: tabular-nums;
+.field-hint {
+  width: 100%;
+  font-size: 12px;
+  color: var(--mute);
+}
+/* 表格在窄螢幕水平捲動，而不是擠爆版面 */
+.scroll-x {
+  overflow-x: auto;
+}
+.scroll-x > .el-table {
+  min-width: 860px;
 }
 
-/* liquid-glass surfaces 共用的底色/邊框/模糊（.kpi、.el-card、App.vue 的 .sidebar 共用；
-   各自保留自己的 box-shadow/border-radius） */
-.kpi,
-.el-card,
-.sidebar {
-  background: var(--glass-bg) !important;
-  border: 1px solid var(--glass-border) !important;
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+/* 扁平卡片：1px 框線，無陰影 */
+.el-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: none !important;
+  background: var(--panel);
+}
+.el-card__header {
+  border-bottom-color: var(--line);
+  font-weight: 600;
+}
+.el-dialog,
+.el-drawer,
+.el-message-box {
+  border-radius: var(--radius);
+}
+.el-table {
+  --el-table-header-bg-color: transparent;
+  --el-table-border-color: var(--line);
+  --el-table-tr-bg-color: transparent;
+  background: transparent;
+}
+.el-table th.el-table__cell {
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--mute);
+}
+.el-pagination {
+  margin-top: 16px;
 }
 
-/* 指標卡（儀表板、任務詳情） */
+/* 指標卡 */
 .kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -204,11 +248,12 @@ pre {
   display: grid;
   gap: 2px;
   padding: 14px 16px;
-  border-radius: var(--radius-lg);
-  box-shadow: 0 6px 20px var(--glass-shadow), inset 0 1px 0 oklch(1 0 0 / 0.4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
 }
 .kpi .label {
-  color: var(--text-muted);
+  color: var(--mute);
   font-size: 12px;
 }
 .kpi .value {
@@ -216,62 +261,43 @@ pre {
   font-variant-numeric: tabular-nums;
 }
 .kpi.alert {
-  box-shadow: inset 3px 0 0 var(--danger), 0 6px 20px var(--glass-shadow);
+  border-color: var(--bad);
+  background: var(--bad-bg);
 }
 .kpi.alert .value {
-  color: var(--danger);
+  color: var(--bad-ink);
 }
 
-/* 連續失敗中的列：左側紅色邊線 */
+/* 連續失敗中的列：左側橘色邊線 */
 .el-table .row-alert td.el-table__cell:first-child {
-  box-shadow: inset 3px 0 0 var(--danger);
+  box-shadow: inset 3px 0 0 var(--bad);
 }
 
-/* liquid-glass surfaces（Chromium 會由 v-liquid-glass 換成 SVG 折射濾鏡） */
-.el-card {
-  border-radius: var(--radius-lg) !important;
-  box-shadow: 0 8px 28px var(--glass-shadow), inset 0 1px 0 oklch(1 0 0 / 0.5) !important;
-}
-.el-card__header {
-  border-color: var(--line) !important;
-}
-
-.el-dialog,
-.el-message-box {
-  border-radius: var(--radius-lg) !important;
-  background-color: var(--glass-bg-strong) !important;
-  box-shadow: 0 16px 48px var(--glass-shadow) !important;
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-}
-.el-dialog__header,
-.el-dialog__footer {
-  border-color: var(--glass-border) !important;
-}
-
-.el-popper.is-light,
-.el-select-dropdown {
-  border-radius: var(--radius-md) !important;
-  background-color: var(--glass-bg-strong) !important;
-  border-color: var(--glass-border) !important;
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-}
-
-.el-table,
-.el-table tr,
-.el-table th.el-table__cell {
-  background-color: transparent !important;
-}
-.el-table th.el-table__cell {
-  font-weight: 500;
+/* 標籤（目標未允許、連續失敗…），文字本身就說明狀態，不只靠顏色 */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
   font-size: 12px;
-  color: var(--text-muted);
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--mute);
+  background: var(--el-fill-color-light);
 }
-.el-table::before,
-.el-table__inner-wrapper::before {
-  display: none;
+.chip.ok {
+  color: var(--ok-ink);
+  background: var(--ok-bg);
 }
-.el-pagination {
-  margin-top: 16px;
+.chip.bad {
+  color: var(--bad-ink);
+  background: var(--bad-bg);
 }
+.chip.accent {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+/* 開關兩側文字不換行（欄位窄時「停用」會直排） */
+.el-switch__label { white-space: nowrap; }

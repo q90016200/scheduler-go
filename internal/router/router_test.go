@@ -9,25 +9,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 回歸：gin 遇到路由衝突會在註冊時 panic，新增 /:id/run/:batch_id 後要確認整組路由仍能註冊，
-// 且該路徑確實被路由到 handler（而不是 NoRoute）。
-// handler 依賴 services，這裡傳 nil 會在 handler 內 panic；用 gin.Recovery 接住，
-// 只要不是 NoRoute 的 404「not found」就代表路由命中。
-func TestSetupRouterRoutesRunBatch(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.Use(gin.Recovery())
-	SetupRouter(r, nil, nil)
-
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tasks/x/run/y", nil))
-
-	if w.Code == http.StatusNotFound && strings.Contains(w.Body.String(), "not found") {
-		t.Fatalf("GET /api/tasks/x/run/y fell through to NoRoute: %s", w.Body.String())
-	}
-}
-
-// 沒登入時受保護的 API 要回 401；公開註冊已移除
+// 沒登入時受保護的 API 要回 401（而不是落到 NoRoute 404）；公開註冊已移除。
+// 也是路由衝突的回歸：gin 遇到衝突會在註冊時 panic，/:id/run/:batch_id、靜態路徑要和 /:id 系列共存且都命中 handler
 func TestSetupRouterRequiresAuth(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -42,6 +25,13 @@ func TestSetupRouterRequiresAuth(t *testing.T) {
 		{http.MethodGet, "/api/users/", http.StatusUnauthorized},
 		{http.MethodGet, "/api/auth/me", http.StatusUnauthorized},
 		{http.MethodPost, "/api/auth/register", http.StatusNotFound},
+		{http.MethodGet, "/api/tasks/x/run/y", http.StatusUnauthorized},
+		{http.MethodPost, "/api/tasks/cron/preview", http.StatusUnauthorized},
+		{http.MethodPost, "/api/tasks/x/run", http.StatusUnauthorized},
+		{http.MethodPost, "/api/allowed-targets/check", http.StatusUnauthorized},
+		{http.MethodGet, "/api/users/invites", http.StatusUnauthorized},
+		{http.MethodDelete, "/api/users/invites/bob", http.StatusUnauthorized},
+		{http.MethodGet, "/api/users/abc", http.StatusUnauthorized},
 	} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))

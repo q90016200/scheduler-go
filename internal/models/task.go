@@ -36,6 +36,8 @@ type Task struct {
 	// TargetAllowed endpoint 是否在允許目標清單上（列表顯示用的快速判斷，不查 DNS；真正的關卡在連線時）
 	TargetAllowed bool   `json:"target_allowed" gorm:"-"`
 	NextRunAt     *int64 `json:"next_run_at,omitempty" gorm:"-"` // unix 秒，由 service 層從 cron entry 裝飾，只有已排程且 active 的任務才有值
+	// RecentResults 最近 10 次 cron 觸發的最終結果（"success"/"failed"），由舊到新；沒有紀錄是 []
+	RecentResults []string `json:"recent_results" gorm:"-"`
 }
 
 // TaskGroup 群組表 (task_groups)
@@ -48,6 +50,7 @@ type TaskGroup struct {
 	UpdatedBy   string `json:"updated_by" gorm:"size:20"`
 	CreatedAt   int64  `json:"created_at" gorm:"autoCreateTime;<-:create"`
 	UpdatedAt   int64  `json:"updated_at" gorm:"autoUpdateTime"`
+	TaskCount   int64  `json:"task_count" gorm:"-"` // 群組內任務數（所有狀態），只有列表會填
 }
 
 type CreateTaskReq struct {
@@ -93,4 +96,9 @@ type UpdateTaskStatusReq struct {
 type RunTaskRequest struct {
 	Repeat     int `json:"repeat" validate:"omitempty,min=1,max=50"`
 	IntervalMs int `json:"interval_ms" validate:"omitempty,min=100,max=60000"`
+}
+
+// CronPreviewReq 預覽排程的下幾次執行時間
+type CronPreviewReq struct {
+	Schedule string `json:"schedule" validate:"required"`
 }

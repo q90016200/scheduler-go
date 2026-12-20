@@ -1,9 +1,10 @@
 import http from './client'
-import type { ListTasksResult, NotifyConfig, RunBatch, RunTaskParams, RunTaskResult, SortField, SortOrder, Status, Task, TaskStats, TaskWriteDTO } from '../types'
+import type { CronPreview, ListTasksResult, NotifyConfig, RunBatch, RunTaskParams, RunTaskResult, SortField, SortOrder, Status, Task, TaskStats, TaskWriteDTO } from '../types'
 
 export const listTasks = (params?: {
   status?: string
-  group_id?: string
+  group_id?: string // 群組 id，或 'none' = 未分組
+  type?: string
   name?: string
   sort_field?: SortField
   sort_order?: SortOrder
@@ -32,3 +33,5 @@ export const getTaskStats = (id: string) => http.get<unknown, TaskStats>(`/tasks
 
 export const getNotifyConfig = () => http.get<unknown, NotifyConfig>('/notify/config')
 export const sendTestNotify = () => http.post('/notify/test')
+
+export const previewCron = (schedule: string) => http.post<unknown, CronPreview>('/tasks/cron/preview', { schedule })

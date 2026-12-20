@@ -1,8 +1,10 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/q90016200/scheduler-go/internal/app"
@@ -23,12 +25,24 @@ func NewAllowedTargetController(services *app.AppServices) *AllowedTargetControl
 }
 
 func (ctrl *AllowedTargetController) ListHandler(c *gin.Context) {
-	rows, err := ctrl.services.AllowedTargetService.List()
+	rows, blocked, err := ctrl.services.AllowedTargetService.List()
 	if err != nil {
 		failInternal(c, err, "取得允許目標失敗")
 		return
 	}
-	response.Success(c, rows, "成功")
+	response.Success(c, gin.H{"targets": rows, "blocked_tasks": blocked}, "成功")
+}
+
+// CheckHandler 即時檢查 endpoint 是否在允許清單上，任何登入者可用
+func (ctrl *AllowedTargetController) CheckHandler(c *gin.Context) {
+	var req models.CheckTargetReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+	defer cancel()
+	allowed, reason := ctrl.services.AllowedTargetService.Check(ctx, req.Type, req.Endpoint)
+	response.Success(c, gin.H{"allowed": allowed, "error": reason}, "成功")
 }
 
 func (ctrl *AllowedTargetController) CreateHandler(c *gin.Context) {

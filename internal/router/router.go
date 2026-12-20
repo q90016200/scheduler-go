@@ -90,6 +90,8 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 		taskRoutes.DELETE("/:id/run", taskController.CancelTaskRunHandler)
 		taskRoutes.GET("/:id/run/:batch_id", taskController.GetRunBatchHandler)
 
+		taskRoutes.POST("/cron/preview", taskController.CronPreviewHandler)
+
 		taskRoutes.GET("/group/", taskController.ListTaskGroupsHandler)
 		taskRoutes.GET("/group/:id", taskController.GetTaskGroupHandler)
 		taskRoutes.POST("/group", taskController.CreateTaskGroupHandler)
@@ -116,6 +118,7 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 	targetRoutes := authed.Group("/allowed-targets")
 	{
 		targetRoutes.GET("/", targetController.ListHandler)
+		targetRoutes.POST("/check", targetController.CheckHandler)
 		targetRoutes.POST("/", middleware.RequireAdmin(), targetController.CreateHandler)
 		targetRoutes.DELETE("/:id", middleware.RequireAdmin(), targetController.DeleteHandler)
 	}
@@ -132,6 +135,8 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 		userRoutes.DELETE("/:id", userController.DeleteUserHandler)
 		userRoutes.POST("/:id/reset-mfa", userController.ResetMFAHandler)
 		userRoutes.POST("/invites", userController.CreateInviteHandler)
+		userRoutes.GET("/invites", userController.ListInvitesHandler)
+		userRoutes.DELETE("/invites/:id", userController.DeleteInviteHandler)
 	}
 
 	// 服務前端建置產物（web/dist），同源部署不需要額外 nginx

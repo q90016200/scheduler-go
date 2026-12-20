@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Key, Message, Plus, Refresh } from '@element-plus/icons-vue'
-import UserForm from '../components/UserForm.vue'
-import IconButton from '../components/IconButton.vue'
-import StatusSwitch from '../components/StatusSwitch.vue'
-import { createInvite, createUser, deleteUser, listUsers, resetUserMfa, updateUser, updateUserStatus } from '../api/users'
-import { usePagedList } from '../composables/usePagedList'
-import type { Status, User, UserWriteDTO } from '../types'
+import { useAuthStore } from '../../stores/auth'
+import { ElMessage } from 'element-plus'
+import { Delete, Edit, Key, Lock, Message, Plus, Refresh } from '@element-plus/icons-vue'
+import UserForm from '../../components/UserForm.vue'
+import IconButton from '../../components/IconButton.vue'
+import StatusSwitch from '../../components/StatusSwitch.vue'
+import { createInvite, createUser, deleteUser, listInvites, listUsers, resetUserMfa, revokeInvite, updateUser, updateUserStatus } from '../../api/users'
+import { usePagedList } from '../../composables/usePagedList'
+import { formatTime } from '../../utils/time'
+import { confirmRun, copyText } from '../../utils/ui'
+import type { Status, User, UserInvite, UserWriteDTO } from '../../types'
 
+const auth = useAuthStore()
 const statusUpdatingIds = ref(new Set<string>())
 const filters = reactive({ name: '' })
 
@@ -25,7 +29,25 @@ const { items: users, total, page, pageSize, loading, load, reloadFromFirstPage 
   }).then((r) => ({ items: r.users, total: r.total })),
 )
 
-onMounted(load)
+const invites = ref<UserInvite[]>([])
+async function loadInvites() {
+  try {
+    invites.value = await listInvites()
+  } catch (err) {
+    ElMessage.error((err as Error).message || '載入邀請失敗')
+  }
+}
+onMounted(() => {
+  load()
+  loadInvites()
+})
+
+const handleRevoke = (inv: UserInvite) =>
+  confirmRun(`撤銷對「${inv.name}」的邀請後，連結立即失效。`, '撤銷邀請', async () => {
+    await revokeInvite(inv.id)
+    ElMessage.success('已撤銷')
+    loadInvites()
+  }, '撤銷失敗')
 
 // 邀請：管理員只決定帳號名稱與角色，對方用連結自己設密碼（管理員不會知道別人的密碼）
 const inviteVisible = ref(false)
@@ -45,6 +67,7 @@ async function handleInvite() {
   try {
     const { token } = await createInvite({ user_name: inviteForm.user_name.trim(), is_admin: inviteForm.is_admin })
     inviteLink.value = `${location.origin}/invite#token=${token}`
+    loadInvites()
   } catch (err) {
     ElMessage.error((err as Error).message || '建立邀請失敗')
   } finally {
@@ -52,14 +75,7 @@ async function handleInvite() {
   }
 }
 
-async function copyInvite() {
-  try {
-    await navigator.clipboard.writeText(inviteLink.value)
-    ElMessage.success('已複製')
-  } catch {
-    ElMessage.error('無法複製，請手動選取')
-  }
-}
+const copyInvite = () => copyText(inviteLink.value)
 
 function openCreate() {
   editingUser.value = undefined
@@ -103,38 +119,56 @@ async function handleStatusChange(user: User, status: Status) {
   }
 }
 
-async function handleResetMfa(user: User) {
+// 重設密碼：只送新密碼，其餘欄位帶原值（後端 PUT 是整筆更新），成功後對方所有裝置登出
+const pwVisible = ref(false)
+const pwUser = ref<User>()
+const pwForm = reactive({ password: '', confirm: '' })
+const pwSaving = ref(false)
+const pwError = () => (pwForm.password.length < 10 || pwForm.password.length > 72 ? '密碼長度須為 10-72 字' : pwForm.password !== pwForm.confirm ? '兩次輸入不一致' : '')
+
+function openResetPassword(user: User) {
+  pwUser.value = user
+  pwForm.password = pwForm.confirm = ''
+  pwVisible.value = true
+}
+
+async function handleResetPassword() {
+  const u = pwUser.value
+  if (!u || pwError()) return
+  pwSaving.value = true
   try {
-    await ElMessageBox.confirm(
-      `「${user.user_name}」的兩步驟驗證與所有登入會被清除，下次登入時要重新綁定。只在對方手機遺失、備用碼也用完時使用。`,
-      '重設兩步驟驗證',
-      { type: 'warning', confirmButtonText: '重設' },
-    )
-  } catch {
-    return
-  }
-  try {
-    await resetUserMfa(user.id)
-    ElMessage.success('已重設')
+    await updateUser(u.id, { user_name: u.user_name, status: u.status, is_admin: u.is_admin, password: pwForm.password })
+    ElMessage.success('已重設密碼，該使用者所有裝置已登出')
+    pwVisible.value = false
   } catch (err) {
-    ElMessage.error((err as Error).message || '重設失敗')
+    ElMessage.error((err as Error).message || '重設密碼失敗')
+  } finally {
+    pwSaving.value = false
   }
 }
 
-async function handleDelete(user: User) {
-  try {
-    await ElMessageBox.confirm(`確定刪除使用者「${user.user_name}」？`, '刪除使用者', { type: 'warning' })
+const handleResetMfa = (user: User) =>
+  confirmRun(
+    `「${user.user_name}」的兩步驟驗證與所有登入會被清除，下次登入時要重新綁定。只在對方手機遺失、備用碼也用完時使用。`,
+    '重設兩步驟驗證',
+    async () => {
+      await resetUserMfa(user.id)
+      ElMessage.success('已重設')
+    },
+    '重設失敗',
+    { confirmButtonText: '重設' },
+  )
+
+const handleDelete = (user: User) =>
+  confirmRun(`確定刪除使用者「${user.user_name}」？`, '刪除使用者', async () => {
     await deleteUser(user.id)
     ElMessage.success('已刪除')
     load()
-  } catch (err) {
-    if (err === 'cancel' || err === 'close') return
-    ElMessage.error((err as Error).message || '刪除使用者失敗')
-  }
-}
+  }, '刪除使用者失敗')
 </script>
 
 <template>
+  <div class="page">
   <el-card>
     <div class="toolbar filters">
       <el-input v-model="filters.name" placeholder="名稱篩選" clearable style="width: 160px" @change="reloadFromFirstPage" @clear="reloadFromFirstPage" />
@@ -143,6 +177,7 @@ async function handleDelete(user: User) {
       <IconButton :icon="Refresh" label="重新整理" :loading="loading" @click="() => load()" />
     </div>
 
+    <div class="scroll-x">
     <el-table :data="users" style="width: 100%">
       <el-table-column prop="user_name" label="使用者名稱" />
       <el-table-column label="角色" width="100">
@@ -160,16 +195,18 @@ async function handleDelete(user: User) {
           />
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="140">
+      <el-table-column label="操作" width="190">
         <template #default="{ row }">
           <el-button-group>
             <IconButton :icon="Edit" label="編輯" @click="openEdit(row)" />
+            <IconButton v-if="row.id !== auth.user?.id" :icon="Lock" label="重設密碼" @click="openResetPassword(row)" />
             <IconButton :icon="Key" label="重設兩步驟驗證" @click="handleResetMfa(row)" />
             <IconButton :icon="Delete" label="刪除" type="danger" @click="handleDelete(row)" />
           </el-button-group>
         </template>
       </el-table-column>
     </el-table>
+    </div>
 
     <el-pagination
       v-model:current-page="page"
@@ -201,6 +238,18 @@ async function handleDelete(user: User) {
       </template>
     </el-dialog>
 
+    <el-dialog v-model="pwVisible" :title="`重設密碼：${pwUser?.user_name ?? ''}`" width="420px" append-to-body>
+      <el-form label-position="top" @submit.prevent="handleResetPassword">
+        <el-form-item label="新密碼（10-72 字）"><el-input v-model="pwForm.password" type="password" show-password autocomplete="new-password" /></el-form-item>
+        <el-form-item label="再輸入一次"><el-input v-model="pwForm.confirm" type="password" show-password autocomplete="new-password" /></el-form-item>
+        <p v-if="pwForm.password && pwError()" class="muted">{{ pwError() }}</p>
+      </el-form>
+      <template #footer>
+        <el-button @click="pwVisible = false">取消</el-button>
+        <el-button type="primary" :loading="pwSaving" :disabled="!!pwError()" @click="handleResetPassword">重設密碼</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="dialogVisible" :title="editingUser ? '編輯使用者' : '新增使用者'" width="500px" append-to-body>
       <UserForm v-if="dialogVisible" ref="formRef" :initial="editingUser" @submit="handleSubmit" />
       <template #footer>
@@ -209,4 +258,26 @@ async function handleDelete(user: User) {
       </template>
     </el-dialog>
   </el-card>
+
+  <el-card header="邀請中">
+    <p v-if="!invites.length" class="muted">目前沒有未使用的邀請。</p>
+    <div v-else class="scroll-x">
+    <el-table :data="invites" style="width: 100%">
+      <el-table-column prop="name" label="帳號名稱" />
+      <el-table-column label="角色" width="100">
+        <template #default="{ row }">{{ row.is_admin ? '管理員' : '一般' }}</template>
+      </el-table-column>
+      <el-table-column prop="created_by" label="邀請者" width="120" />
+      <el-table-column label="到期時間" width="180">
+        <template #default="{ row }"><span class="num">{{ formatTime(row.expires_at) }}</span></template>
+      </el-table-column>
+      <el-table-column label="操作" width="80">
+        <template #default="{ row }">
+          <IconButton :icon="Delete" :label="`撤銷 ${row.name} 的邀請`" type="danger" @click="handleRevoke(row)" />
+        </template>
+      </el-table-column>
+    </el-table>
+    </div>
+  </el-card>
+  </div>
 </template>

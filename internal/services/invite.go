@@ -90,3 +90,22 @@ func (s *UserService) AcceptInvite(token, password string) (*models.User, error)
 	}
 	return &user, nil
 }
+
+// ListInvites 尚未過期的邀請，舊到新
+func (s *UserService) ListInvites() ([]models.UserInvite, error) {
+	var invs []models.UserInvite
+	err := s.db.Where("expires_at > ?", time.Now().Unix()).Order("created_at, user_name").Find(&invs).Error
+	return invs, err
+}
+
+// DeleteInvite 撤銷邀請。邀請的主鍵是 token 的 hash（不能外流），所以對外以帳號名稱當 id（同名只會有一筆）
+func (s *UserService) DeleteInvite(userName string) error {
+	res := s.db.Where("user_name = ?", userName).Delete(&models.UserInvite{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}

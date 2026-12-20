@@ -3,6 +3,7 @@ package controllers
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/q90016200/scheduler-go/internal/app"
+	"github.com/q90016200/scheduler-go/internal/services"
 	"github.com/q90016200/scheduler-go/pkg/response"
 )
 
@@ -16,16 +17,21 @@ func NewTaskExecutionLogController(services *app.AppServices) *TaskExecutionLogC
 
 // ListLogsHandler 列出執行紀錄，可用 task_id 篩選單一任務，limit/offset 分頁
 func (ctrl *TaskExecutionLogController) ListLogsHandler(c *gin.Context) {
-	taskID := c.Query("task_id")
-	taskName := c.Query("task_name")
-	groupID := c.Query("group_id")
-	status := c.Query("status")
+	f := services.LogFilter{
+		TaskID:    c.Query("task_id"),
+		TaskName:  c.Query("task_name"),
+		GroupID:   c.Query("group_id"),
+		Status:    c.Query("status"),
+		Source:    c.Query("source"),
+		RunID:     c.Query("run_id"),
+		FinalOnly: c.Query("final_only") == "true",
+	}
 	sortField := c.Query("sort_field")
 	sortOrder := c.Query("sort_order")
 
 	limit, offset := pageParams(c)
 
-	logs, total, err := ctrl.services.TaskExecutionLogService.ListLogs(taskID, taskName, groupID, status, sortField, sortOrder, limit, offset)
+	logs, total, err := ctrl.services.TaskExecutionLogService.ListLogs(f, sortField, sortOrder, limit, offset)
 	if err != nil {
 		failErr(c, err, "", "取得執行紀錄失敗")
 		return

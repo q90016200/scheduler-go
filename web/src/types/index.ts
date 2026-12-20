@@ -34,6 +34,31 @@ export interface AllowedTarget {
   note: string
   created_by: string
   created_at: number
+  task_count?: number
+}
+
+export interface BlockedTask {
+  id: string
+  name: string
+}
+
+export interface AllowedTargetsResult {
+  targets: AllowedTarget[]
+  blocked_tasks: BlockedTask[]
+}
+
+export interface TargetCheck {
+  allowed: boolean
+  error: string
+}
+
+export interface UserInvite {
+  id: string
+  name: string
+  is_admin: boolean
+  expires_at: number
+  created_by: string
+  created_at: number
 }
 
 export type MfaState = 'ok' | 'need_mfa' | 'need_enroll'
@@ -71,6 +96,7 @@ export interface TaskGroup {
   updated_by: string
   created_at: number
   updated_at: number
+  task_count?: number
 }
 
 export interface Task {
@@ -98,6 +124,8 @@ export interface Task {
   consecutive_failures: number
   next_run_at?: number | null
   target_allowed?: boolean
+  // 最近 10 次排程最終結果，由舊到新
+  recent_results?: ExecutionStatus[]
 }
 
 export type TaskWriteDTO = {
@@ -146,6 +174,7 @@ export interface ExecutionLog {
   task?: Task
   source: ExecutionSource
   batch_id: string
+  run_id?: string
   attempt_number: number
   is_final_attempt: boolean
 }
@@ -205,4 +234,8 @@ export interface DashboardStats {
 
 export interface NotifyConfig {
   telegram_configured: boolean
+}
+
+export interface CronPreview {
+  next: number[]
 }

@@ -1,16 +1,8 @@
 <script setup lang="ts">
-import { ElMessage } from 'element-plus'
+import { copyText } from '../utils/ui'
 
 const props = defineProps<{ codes: string[] }>()
-
-async function copyAll() {
-  try {
-    await navigator.clipboard.writeText(props.codes.join('\n'))
-    ElMessage.success('已複製')
-  } catch {
-    ElMessage.error('無法複製，請手動選取')
-  }
-}
+const copyAll = () => copyText(props.codes.join('\n'))
 </script>
 
 <template>

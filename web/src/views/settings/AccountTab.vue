@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { changePassword, deletePasskey, listPasskeys, passkeyEnabled, passkeyRegisterBegin, passkeyRegisterFinish, regenerateRecoveryCodes } from '../api/auth'
-import { useAuthStore } from '../stores/auth'
-import MfaEnroll from '../components/MfaEnroll.vue'
-import RecoveryCodes from '../components/RecoveryCodes.vue'
-import ReauthDialog from '../components/ReauthDialog.vue'
-import type { Passkey, ReauthDTO } from '../types'
-import { createPasskey, passkeyErrorMessage } from '../utils/passkey'
-import { formatTime } from '../utils/time'
+import { changePassword, deletePasskey, listPasskeys, passkeyEnabled, passkeyRegisterBegin, passkeyRegisterFinish, regenerateRecoveryCodes } from '../../api/auth'
+import { useAuthStore } from '../../stores/auth'
+import MfaEnroll from '../../components/MfaEnroll.vue'
+import RecoveryCodes from '../../components/RecoveryCodes.vue'
+import ReauthDialog from '../../components/ReauthDialog.vue'
+import type { Passkey, ReauthDTO } from '../../types'
+import { createPasskey, passkeyErrorMessage } from '../../utils/passkey'
+import { formatTime } from '../../utils/time'
+import { confirmRun } from '../../utils/ui'
 
 const auth = useAuthStore()
 // 剩餘備用碼數量只在 /auth/me 有，進頁面時重新抓一次
@@ -50,19 +51,11 @@ async function addPasskey(dto: ReauthDTO) {
   }
 }
 
-async function removePasskey(p: Passkey) {
-  try {
-    await ElMessageBox.confirm(`刪除「${p.name}」後就不能再用它登入。`, '刪除 passkey', { type: 'warning' })
-  } catch {
-    return
-  }
-  try {
+const removePasskey = (p: Passkey) =>
+  confirmRun(`刪除「${p.name}」後就不能再用它登入。`, '刪除 passkey', async () => {
     await deletePasskey(p.id)
     await loadPasskeys()
-  } catch (err) {
-    ElMessage.error((err as Error).message || '刪除失敗')
-  }
-}
+  }, '刪除失敗')
 const formRef = ref<FormInstance>()
 const saving = ref(false)
 const form = reactive({ old_password: '', new_password: '', confirm: '' })
@@ -136,10 +129,7 @@ async function handleSubmit() {
 
 <template>
   <div class="page">
-    <div class="page-head">
-      <h1>帳號設定</h1>
-      <span v-if="auth.user" class="meta">{{ auth.user.user_name }}{{ auth.isAdmin ? ' · 管理員' : '' }}</span>
-    </div>
+    <p v-if="auth.user" class="muted">{{ auth.user.user_name }}{{ auth.isAdmin ? ' · 管理員' : '' }}</p>
     <el-card header="變更密碼" style="max-width: 480px">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="110px" @submit.prevent="handleSubmit">
         <el-form-item label="舊密碼" prop="old_password">
@@ -158,7 +148,7 @@ async function handleSubmit() {
     <el-card header="兩步驟驗證" style="max-width: 480px">
       <p>
         已啟用。剩餘備用碼：<b>{{ auth.user?.recovery_codes_left ?? '-' }}</b> 組
-        <el-tag v-if="(auth.user?.recovery_codes_left ?? 10) <= 2" type="danger" size="small">快用完了，請重新產生</el-tag>
+        <span v-if="(auth.user?.recovery_codes_left ?? 10) <= 2" class="chip bad">快用完了，請重新產生</span>
       </p>
       <el-button @click="askReauth('codes')">重新產生備用碼</el-button>
       <el-button @click="askReauth('rebind')">換手機重新綁定</el-button>

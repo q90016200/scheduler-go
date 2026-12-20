@@ -1,5 +1,5 @@
 import http from './client'
-import type { ListUsersResult, Status, User, UserWriteDTO } from '../types'
+import type { ListUsersResult, UserInvite, Status, User, UserWriteDTO } from '../types'
 
 export const listUsers = (params?: { name?: string; limit?: number; offset?: number }) =>
   http.get<unknown, ListUsersResult>('/users/', { params })
@@ -16,3 +16,7 @@ export const createInvite = (payload: { user_name: string; is_admin: boolean }) 
 export const resetUserMfa = (id: string) => http.post<unknown, unknown>(`/users/${id}/reset-mfa`)
 
 export const deleteUser = (id: string) => http.delete<unknown, unknown>(`/users/${id}`)
+
+export const listInvites = () => http.get<unknown, UserInvite[]>('/users/invites')
+
+export const revokeInvite = (id: string) => http.delete<unknown, unknown>(`/users/invites/${id}`)

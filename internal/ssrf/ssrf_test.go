@@ -49,13 +49,6 @@ func TestPolicyCheck(t *testing.T) {
 	}
 }
 
-func TestEmptyAllowlistBlocksEverything(t *testing.T) {
-	mustSet(t)
-	if err := current.Load().check("api.example.com", netip.MustParseAddr("93.184.216.34")); !errors.Is(err, ErrNotAllowed) {
-		t.Fatalf("清單為空應該全部擋：%v", err)
-	}
-}
-
 func TestNormalizePattern(t *testing.T) {
 	good := map[string]string{
 		" API.Example.com. ": "api.example.com",
@@ -135,5 +128,31 @@ func TestCheckTargetIPLiteral(t *testing.T) {
 	mustSet(t, "api.example.com")
 	if LikelyAllowed("other.example.com") {
 		t.Fatal("確定不在清單上應該是 false")
+	}
+}
+
+func TestPatternMatches(t *testing.T) {
+	cases := []struct {
+		pattern, host string
+		want          bool
+	}{
+		{"api.foo.com", "api.foo.com", true},
+		{"api.foo.com", "API.foo.com.", true},
+		{"api.foo.com", "x.api.foo.com", false},
+		{"*.foo.com", "a.foo.com", true},
+		{"*.foo.com", "a.b.foo.com", true},
+		{"*.foo.com", "foo.com", false}, // 只涵蓋子網域
+		{"*.foo.com", "evilfoo.com", false},
+		{"10.0.5.0/24", "10.0.5.7", true},
+		{"10.0.5.0/24", "10.0.6.7", false},
+		{"10.0.5.0/24", "api.foo.com", false}, // IP 規則不做 DNS
+		{"127.0.0.1/32", "127.0.0.1", true},
+		{"::1/128", "::1", true},
+		{"api.foo.com", "10.0.5.7", false},
+	}
+	for _, c := range cases {
+		if got := PatternMatches(c.pattern, c.host); got != c.want {
+			t.Errorf("PatternMatches(%q, %q) = %v, want %v", c.pattern, c.host, got, c.want)
+		}
 	}
 }

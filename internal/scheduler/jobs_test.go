@@ -243,47 +243,34 @@ func TestCancelTaskRunStopsRemainingRequests(t *testing.T) {
 	}
 }
 
-func TestDoHTTPAttempt4xxNotRetried(t *testing.T) {
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
+// 重試只針對可重試的結果：4xx 不重試（1 次請求），5xx 重試到用完（1 + RetryCount 次）
+func TestRunnerRetriesOnlyRetryableStatus(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		code     int
+		wantHits int32
+	}{
+		{"4xx 不重試", http.StatusNotFound, 1},
+		{"5xx 重試", http.StatusInternalServerError, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(c.code)
+			}))
+			defer srv.Close()
 
-	cs := newTestScheduler()
-	task := &models.Task{ID: "http4xx", Type: "http", Method: "GET", Endpoint: srv.URL, RetryCount: 2, RetryDelayMs: 0}
-
-	runOnce, err := cs.runnerFor(task, models.SOURCE_CRON, "")
-	if err != nil {
-		t.Fatalf("runnerFor returned error: %v", err)
-	}
-	runOnce(context.Background())
-
-	if got := hits.Load(); got != 1 {
-		t.Fatalf("expected exactly 1 request for a non-retryable 4xx, got %d", got)
-	}
-}
-
-func TestDoHTTPAttempt5xxRetried(t *testing.T) {
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	cs := newTestScheduler()
-	task := &models.Task{ID: "http5xx", Type: "http", Method: "GET", Endpoint: srv.URL, RetryCount: 2, RetryDelayMs: 0}
-
-	runOnce, err := cs.runnerFor(task, models.SOURCE_CRON, "")
-	if err != nil {
-		t.Fatalf("runnerFor returned error: %v", err)
-	}
-	runOnce(context.Background())
-
-	if got := hits.Load(); got != 3 {
-		t.Fatalf("expected 3 requests (1 + 2 retries) for a retryable 5xx, got %d", got)
+			task := &models.Task{ID: "retry", Type: "http", Method: "GET", Endpoint: srv.URL, RetryCount: 2, RetryDelayMs: 0}
+			runOnce, err := newTestScheduler().runnerFor(task, models.SOURCE_CRON, "")
+			if err != nil {
+				t.Fatalf("runnerFor returned error: %v", err)
+			}
+			runOnce(context.Background())
+			if got := hits.Load(); got != c.wantHits {
+				t.Fatalf("code %d: got %d requests, want %d", c.code, got, c.wantHits)
+			}
+		})
 	}
 }
 

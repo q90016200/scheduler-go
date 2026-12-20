@@ -54,7 +54,7 @@ func orderBy(allowed map[string]bool, sortField, sortOrder, fallback string) str
 }
 
 // ListTasks 支持篩選、排序與分頁
-func (s *TaskService) ListTasks(status, groupID, name, sortField, sortOrder string, limit, offset int) ([]models.Task, int64, error) {
+func (s *TaskService) ListTasks(status, groupID, taskType, name, sortField, sortOrder string, limit, offset int) ([]models.Task, int64, error) {
 	var tasks []models.Task
 	query := s.db.Model(&models.Task{})
 
@@ -62,8 +62,13 @@ func (s *TaskService) ListTasks(status, groupID, name, sortField, sortOrder stri
 	if status != "" {
 		query = query.Where("tasks.status = ?", status)
 	}
-	if groupID != "" {
+	if groupID == "none" { // 未分組
+		query = query.Where("tasks.group_id IS NULL")
+	} else if groupID != "" {
 		query = query.Where("tasks.group_id = ?", groupID)
+	}
+	if taskType != "" {
+		query = query.Where("tasks.type = ?", taskType)
 	}
 	if name != "" {
 		query = query.Where("tasks.name ILIKE ?", "%"+name+"%")
@@ -85,6 +90,9 @@ func (s *TaskService) ListTasks(status, groupID, name, sortField, sortOrder stri
 		return nil, 0, err
 	}
 	s.decorateNextRunAt(tasks)
+	if err := s.decorateRecentResults(tasks); err != nil {
+		return nil, 0, err
+	}
 	return tasks, total, nil
 }
 
@@ -96,17 +104,56 @@ func (s *TaskService) GetTask(id string) (*models.Task, error) {
 	}
 	one := []models.Task{task}
 	s.decorateNextRunAt(one)
+	if err := s.decorateRecentResults(one); err != nil {
+		return nil, err
+	}
 	return &one[0], nil
+}
+
+// decorateRecentResults 一次查詢整批任務最近 10 次 cron 觸發的最終結果（由舊到新）。
+// 對每個任務用 LATERAL 走 (task_id, started_at) 的 partial index 各取 10 筆，不必掃過全部歷史再排名
+func (s *TaskService) decorateRecentResults(tasks []models.Task) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	ids := taskIDs(tasks)
+	for i := range tasks {
+		tasks[i].RecentResults = []string{}
+	}
+	var rows []struct {
+		TaskID string
+		Status string
+	}
+	err := s.db.Raw(`SELECT t.id AS task_id, r.status
+FROM tasks t
+CROSS JOIN LATERAL (
+	SELECT l.status, l.started_at FROM task_execution_logs l
+	WHERE l.task_id = t.id AND l.source = 'cron' AND l.is_final_attempt = true
+	ORDER BY l.started_at DESC LIMIT 10
+) r
+WHERE t.id IN ?
+ORDER BY t.id, r.started_at DESC`, ids).Scan(&rows).Error
+	if err != nil {
+		return err
+	}
+	byID := make(map[string][]string, len(tasks))
+	for _, r := range rows { // 新到舊
+		byID[r.TaskID] = append(byID[r.TaskID], r.Status)
+	}
+	for i := range tasks {
+		res := byID[tasks[i].ID]
+		slices.Reverse(res)
+		if res != nil {
+			tasks[i].RecentResults = res
+		}
+	}
+	return nil
 }
 
 // decorateNextRunAt 一次從記憶體中的 cron entry 查整批任務的下次執行時間裝飾進 Task；
 // 未掛上 cron job（未啟用、或註冊失敗）的任務保持 nil，前端顯示「-」
 func (s *TaskService) decorateNextRunAt(tasks []models.Task) {
-	ids := make([]string, len(tasks))
-	for i := range tasks {
-		ids[i] = tasks[i].ID
-	}
-	nexts := scheduler.NextRunAts(s.cronScheduler, ids)
+	nexts := scheduler.NextRunAts(s.cronScheduler, taskIDs(tasks))
 	for i := range tasks {
 		host, err := ssrf.TargetHost(tasks[i].Type, tasks[i].Endpoint)
 		tasks[i].TargetAllowed = err == nil && ssrf.LikelyAllowed(host)
@@ -236,12 +283,9 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq) (*models
 // UpdateTaskStatus 只切換任務啟用/停用狀態並對應 register/unregister cron job，
 // 不需要像 UpdateTask 一樣送整包任務資料
 func (s *TaskService) UpdateTaskStatus(id, status, userId string) (*models.Task, error) {
+	// 單一 UPDATE ... RETURNING 取代先 First 再 Update 兩次往返；同時回傳真正的 updated_at
 	var task models.Task
-	if err := s.db.First(&task, "id = ?", id).Error; err != nil {
-		return nil, err
-	}
-
-	result := s.db.Model(&models.Task{}).Where("id = ?", id).
+	result := s.db.Model(&task).Clauses(clause.Returning{}).Where("id = ?", id).
 		Updates(map[string]interface{}{"status": status, "updated_by": userId})
 	if result.Error != nil {
 		return nil, result.Error
@@ -249,8 +293,6 @@ func (s *TaskService) UpdateTaskStatus(id, status, userId string) (*models.Task,
 	if result.RowsAffected == 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
-	task.Status = status
-	task.UpdatedBy = userId
 
 	if err := scheduler.SyncTask(s.cronScheduler, id); err != nil {
 		logger.Log.Errorf("task id: %s, SyncTask err: %v", id, err)
@@ -276,8 +318,9 @@ func (s *TaskService) RunTaskNow(id string, repeat, intervalMs int) (string, err
 func (s *TaskService) GetRunBatch(taskID, batchID string) (running bool, logs []models.TaskExecutionLog, err error) {
 	running = scheduler.IsBatchRunning(s.cronScheduler, taskID, batchID)
 	logs = []models.TaskExecutionLog{}
-	err = s.db.Where("task_id = ? AND batch_id = ?", taskID, batchID).
-		Order("started_at ASC, id ASC").Find(&logs).Error
+	err = s.db.Where("task_id = ? AND batch_id = ? AND batch_id <> ''", taskID, batchID). // 後者讓 partial index idx_exec_logs_batch 一定可用
+
+												Order("started_at ASC, id ASC").Find(&logs).Error
 	return running, logs, err
 }
 
@@ -322,8 +365,32 @@ func (s *TaskService) ListTaskGroups(status, name, sortField, sortOrder string, 
 		query = query.Order(order)
 	}
 
-	err := query.Limit(limit).Offset(offset).Find(&groups).Error
-	return groups, total, err
+	if err := query.Limit(limit).Offset(offset).Find(&groups).Error; err != nil {
+		return nil, 0, err
+	}
+	// 一次查詢整頁群組的任務數（所有狀態）
+	if len(groups) > 0 {
+		ids := make([]string, len(groups))
+		for i := range groups {
+			ids[i] = groups[i].ID
+		}
+		var counts []struct {
+			GroupID string
+			N       int64
+		}
+		if err := s.db.Model(&models.Task{}).Where("group_id IN ?", ids).
+			Select("group_id, COUNT(*) AS n").Group("group_id").Scan(&counts).Error; err != nil {
+			return nil, 0, err
+		}
+		byID := make(map[string]int64, len(counts))
+		for _, c := range counts {
+			byID[c.GroupID] = c.N
+		}
+		for i := range groups {
+			groups[i].TaskCount = byID[groups[i].ID]
+		}
+	}
+	return groups, total, nil
 }
 
 // GetTaskGroup 取得單一任務群組
@@ -365,6 +432,14 @@ func (s *TaskService) deactivateGroupTasksTx(tx *gorm.DB, groupID string) ([]mod
 		return nil, err
 	}
 	return tasks, nil
+}
+
+func taskIDs(tasks []models.Task) []string {
+	ids := make([]string, len(tasks))
+	for i := range tasks {
+		ids[i] = tasks[i].ID
+	}
+	return ids
 }
 
 // syncTasks 在 DB commit 之後一次同步一批任務的 cron 排程；失敗只記 log（DB 已是正確狀態，poller 會再補）
@@ -414,11 +489,7 @@ func (s *TaskService) UpdateTaskGroup(id string, input models.UpdateTaskGroupReq
 		return nil, fmt.Errorf("task group: %T, update err: %w", group, err)
 	}
 
-	ids := make([]string, len(deactivated))
-	for i, t := range deactivated {
-		ids[i] = t.ID
-	}
-	s.syncTasks(ids)
+	s.syncTasks(taskIDs(deactivated))
 
 	// 重讀 DB，回應才反映沿用的 status／created_at 等現值
 	return s.GetTaskGroup(id)
@@ -448,11 +519,7 @@ func (s *TaskService) DeleteTaskGroup(id string) ([]models.Task, error) {
 		return nil, fmt.Errorf("task group id: %s, delete err: %w", id, err)
 	}
 
-	ids := make([]string, len(deactivated))
-	for i, t := range deactivated {
-		ids[i] = t.ID
-	}
-	s.syncTasks(ids)
+	s.syncTasks(taskIDs(deactivated))
 
 	return deactivated, nil
 }

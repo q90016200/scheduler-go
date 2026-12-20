@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/q90016200/scheduler-go/internal/app"
@@ -28,6 +29,7 @@ func (ctrl *TaskController) ListTasksHandler(c *gin.Context) {
 	status := c.Query("status")    // 篩選條件：status
 	groupID := c.Query("group_id") // 篩選條件：group_id
 	name := c.Query("name")        // 篩選條件：name（模糊比對）
+	taskType := c.Query("type")    // 篩選條件：type（http/rpc）
 
 	sortField := c.Query("sort_field") // 排序字段
 	sortOrder := c.Query("sort_order") // 排序方式（asc 或 desc）
@@ -35,7 +37,7 @@ func (ctrl *TaskController) ListTasksHandler(c *gin.Context) {
 	limit, offset := pageParams(c)
 
 	// 調用 Service
-	tasks, total, err := ctrl.services.TaskServices.ListTasks(status, groupID, name, sortField, sortOrder, limit, offset)
+	tasks, total, err := ctrl.services.TaskServices.ListTasks(status, groupID, taskType, name, sortField, sortOrder, limit, offset)
 	if err != nil {
 		failErr(c, err, "", "取得任務清單失敗")
 		return
@@ -283,4 +285,18 @@ func (ctrl *TaskController) DeleteTaskGroupHandler(c *gin.Context) {
 		deactivatedTasks = append(deactivatedTasks, gin.H{"id": task.ID, "name": task.Name})
 	}
 	response.Success(c, gin.H{"deactivated_tasks": deactivatedTasks}, "任務群組已刪除")
+}
+
+// CronPreviewHandler 預覽排程的下 5 次執行時間（unix 秒）；格式錯誤回 400，error 為錯誤訊息字串
+func (ctrl *TaskController) CronPreviewHandler(c *gin.Context) {
+	var req models.CronPreviewReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	next, err := scheduler.NextRuns(req.Schedule, time.Now(), 5)
+	if err != nil {
+		response.Fail(c, http.StatusBadRequest, "排程格式錯誤", err.Error())
+		return
+	}
+	response.Success(c, gin.H{"next": next}, "成功")
 }

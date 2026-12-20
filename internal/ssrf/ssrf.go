@@ -240,3 +240,14 @@ func LikelyAllowed(host string) bool {
 	}
 	return policy.hostAllowed(host) || len(policy.prefixes) > 0
 }
+
+// PatternMatches 這條清單項目（已正規化）是否涵蓋這個 host，不查 DNS：
+// 主機名稱規則比對 host，IP/CIDR 規則只比對字面 IP 的 host。給「這條規則被幾個任務用到」的統計用
+func PatternMatches(pattern, host string) bool {
+	if pfx, ok := parsePrefix(pattern); ok {
+		ip, err := netip.ParseAddr(host)
+		return err == nil && pfx.Contains(ip.Unmap())
+	}
+	p := &Policy{hosts: []string{strings.TrimPrefix(pattern, "*")}}
+	return p.hostAllowed(host)
+}

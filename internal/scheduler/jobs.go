@@ -275,6 +275,7 @@ func (cs *CronScheduler) parseHeaders(raw string, taskID string) map[string]stri
 // 最終結果只在 isFinalAttempt 那一刻才更新 ConsecutiveFailures / 觸發失敗通知。
 func (cs *CronScheduler) runWithRetry(parentCtx context.Context, task *models.Task, source, batchID string, attemptFn func(ctx context.Context) (status, output, errMsg string, retryable bool)) {
 	attempts := 1 + task.RetryCount
+	runID := xid.New().String() // 這次觸發（含所有重試）的 attempt 共用同一個 run_id
 	timeout := time.Duration(taskTimeoutSeconds(task)) * time.Second
 
 	for attempt := 1; attempt <= attempts; attempt++ {
@@ -287,7 +288,7 @@ func (cs *CronScheduler) runWithRetry(parentCtx context.Context, task *models.Ta
 		// 所以直接把這次當最後一筆寫紀錄，讓每次 run 都有一筆 final，不論 RetryDelayMs 是否為 0
 		cancelled := parentCtx.Err() != nil
 		isFinal := attempt == attempts || !retryable || cancelled
-		logID := cs.logExecution(task.ID, startedAt, status, output, errMsg, source, batchID, attempt, isFinal)
+		logID := cs.logExecution(task.ID, startedAt, status, output, errMsg, source, batchID, runID, attempt, isFinal)
 
 		if isFinal {
 			// 取消不是目標本身的失敗：被中止的失敗不計入連續失敗數，否則關機會誤累加並可能誤發通知；
@@ -546,7 +547,7 @@ func (cs *CronScheduler) doRPCAttempt(ctx context.Context, task *models.Task, he
 // logExecution 寫入一筆任務執行紀錄，寫入失敗只記 log，不影響該 task 的 cron 排程本身
 // ponytail: 目前是同步寫入，若排程量大到 DB 寫入變瓶頸，再改成非同步/批次寫入
 // 回傳寫入的紀錄 id（未寫入時為空字串），供 runWithRetry 在重試等待中被取消時補標 final。
-func (cs *CronScheduler) logExecution(taskID string, startedAt int64, status, output, errMsg, source, batchID string, attemptNumber int, isFinalAttempt bool) string {
+func (cs *CronScheduler) logExecution(taskID string, startedAt int64, status, output, errMsg, source, batchID, runID string, attemptNumber int, isFinalAttempt bool) string {
 	if cs.db == nil {
 		return ""
 	}
@@ -560,6 +561,7 @@ func (cs *CronScheduler) logExecution(taskID string, startedAt int64, status, ou
 		ErrMessage:     errMsg,
 		Source:         source,
 		BatchID:        batchID,
+		RunID:          runID,
 		AttemptNumber:  attemptNumber,
 		IsFinalAttempt: isFinalAttempt,
 	}
