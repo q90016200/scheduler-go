@@ -311,17 +311,59 @@ func (s *TaskService) RunTaskNow(id string, repeat, intervalMs int) (string, err
 	return scheduler.RunTaskNow(s.cronScheduler, &task, repeat, intervalMs)
 }
 
-// GetRunBatch 查詢「立即執行」批次的進度：running 表示批次是否仍在跑，logs 為該批次目前已寫入的紀錄（依開始時間升冪）。
-// 順序不能反：必須先判斷 running 再查 logs。批次 goroutine 在所有紀錄都同步寫入完成後才會從排程器的 registry 消失，
-// 所以先讀到 running=false 之後再查，logs 一定完整；若反過來先查 logs 再問 running，
-// 可能在兩者之間又寫入了最後幾筆，造成「已完成但 logs 缺漏」。
-func (s *TaskService) GetRunBatch(taskID, batchID string) (running bool, logs []models.TaskExecutionLog, err error) {
+// runBatchLogLimit GetRunBatch 最多回傳的最新紀錄筆數：批次可到上千次，每秒輪詢不能每次回整批
+const runBatchLogLimit = 100
+
+// GetRunBatch 查詢「立即執行」批次的進度：running 表示批次是否仍在跑，completed 為已結束的呼叫數（is_final_attempt 筆數），
+// logs 只含最新 runBatchLogLimit 筆（依開始時間升冪），完整紀錄請到執行紀錄頁依 batch_id 查。
+// 順序不能反：必須先判斷 running 再查 completed/logs。批次 goroutine 在所有紀錄都同步寫入完成後才會從排程器的 registry 消失，
+// 所以先讀到 running=false 之後再查，completed 一定是最終值。
+func (s *TaskService) GetRunBatch(taskID, batchID string) (running bool, completed int64, logs []models.TaskExecutionLog, err error) {
 	running = scheduler.IsBatchRunning(s.cronScheduler, taskID, batchID)
 	logs = []models.TaskExecutionLog{}
-	err = s.db.Where("task_id = ? AND batch_id = ? AND batch_id <> ''", taskID, batchID). // 後者讓 partial index idx_exec_logs_batch 一定可用
+	q := func() *gorm.DB {
+		return s.db.Model(&models.TaskExecutionLog{}).Where("task_id = ? AND batch_id = ? AND batch_id <> ''", taskID, batchID) // 後者讓 partial index idx_exec_logs_batch 一定可用
+	}
+	if err = q().Where("is_final_attempt = true").Count(&completed).Error; err != nil {
+		return
+	}
+	if err = q().Order("started_at DESC, id DESC").Limit(runBatchLogLimit).Find(&logs).Error; err != nil {
+		return
+	}
+	slices.Reverse(logs)
+	return
+}
 
-												Order("started_at ASC, id ASC").Find(&logs).Error
-	return running, logs, err
+// ActiveRunBatch 進行中的立即執行批次（含任務名稱）
+type ActiveRunBatch struct {
+	scheduler.ActiveBatch
+	TaskName string `json:"task_name"`
+}
+
+// ListActiveRunBatches 全站進行中的立即執行批次
+func (s *TaskService) ListActiveRunBatches() ([]ActiveRunBatch, error) {
+	bs := scheduler.ActiveBatches(s.cronScheduler)
+	out := make([]ActiveRunBatch, len(bs))
+	ids := make([]string, len(bs))
+	for i, b := range bs {
+		out[i].ActiveBatch = b
+		ids[i] = b.TaskID
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var tasks []models.Task
+	if err := s.db.Select("id", "name").Where("id IN ?", ids).Find(&tasks).Error; err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(tasks))
+	for _, t := range tasks {
+		names[t.ID] = t.Name
+	}
+	for i := range out {
+		out[i].TaskName = names[out[i].TaskID]
+	}
+	return out, nil
 }
 
 // CancelRunNow 取消任務目前進行中的「立即執行」重複批次

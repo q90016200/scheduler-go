@@ -213,7 +213,7 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 - `GET /:id`、`POST /`、`PUT /:id`（整包更新，`name`/`schedule`/`type`/`endpoint` 皆為必填）、`DELETE /:id`
 - `PATCH /:id/status`（body 僅需 `{"status": "enabled"|"disabled", "user_id": "..."}`，只切換啟用狀態）
 - `POST /cron/preview`（body `{schedule}`，回 `{next: [...]}` 未來 5 次執行時間；表達式錯誤回 400；任務表單的排程預覽用）
-- `POST /:id/run`（立即執行，不受排程狀態影響；非同步，立刻回傳 `batch_id`）。body 可選 `{"repeat": 1-50, "interval_ms": 100-60000}`，預設執行 1 次（每批可重複 1 到 50 次）；同一任務同時只允許一批（重複觸發回 409），全站同時最多 10 批（超過回 429）。中途某次失敗不會中斷剩下的次數；手動觸發不計入連續失敗門檻，不會誤發通知。
+- `POST /:id/run`（立即執行，不受排程狀態影響；非同步，立刻回傳 `batch_id`）。body 可選 `{"repeat": 1-1000, "interval_ms": 100-60000}`，預設執行 1 次（每批可重複 1 到 1000 次）；同一任務同時只允許一批（重複觸發回 409），全站同時最多 10 批（超過回 429）。`GET /runs/active` 列出全站進行中的立即執行批次（任何登入者可看，`/executions` 頁頂端也會顯示）；立即執行不會與排程互斥，排程時間到會同時執行。中途某次失敗不會中斷剩下的次數；手動觸發不計入連續失敗門檻，不會誤發通知。
 - `GET /:id/run/:batch_id`（查詢立即執行批次進度：回 `{batch_id, running, logs}`；`running` 為 `false` 時 `logs` 保證已完整；不存在的 batch_id 回 `running=false`、`logs=[]`）
 - `DELETE /:id/run`（取消該任務進行中的批次，立刻中斷正在進行的呼叫與剩餘重試；中斷的那筆記為失敗、錯誤訊息帶 `context canceled`；沒有進行中的批次回 404）
 - `GET /:id/stats`（近 30 天成功率 `success_rate_30d`、平均耗時 `avg_duration_ms_30d`、最近 10 次失敗數 `recent_fail_count`；只採計排程觸發的最終結果，即時 SQL 聚合）

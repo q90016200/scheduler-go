@@ -342,3 +342,38 @@ func TestNextRunAts(t *testing.T) {
 		t.Fatal("registered ids should have non-zero next time")
 	}
 }
+
+func TestActiveBatchesReportsProgress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	cs := newTestScheduler()
+	if len(ActiveBatches(cs)) != 0 {
+		t.Fatal("expected no active batches")
+	}
+	task := &models.Task{ID: "act1", Type: "http", Method: "GET", Endpoint: srv.URL}
+	batchID, err := RunTaskNow(cs, task, 1000, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got ActiveBatch
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if bs := ActiveBatches(cs); len(bs) == 1 && bs[0].Completed >= 2 {
+			got = bs[0]
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got.BatchID != batchID || got.TaskID != task.ID || got.Repeat != 1000 || got.Completed < 2 || got.StartedAt.IsZero() {
+		t.Fatalf("unexpected snapshot: %+v", got)
+	}
+	if err := CancelTaskRun(cs, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	for len(ActiveBatches(cs)) != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(ActiveBatches(cs)) != 0 {
+		t.Fatal("batch should disappear after cancel")
+	}
+}

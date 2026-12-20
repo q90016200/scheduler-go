@@ -1,5 +1,5 @@
 import http from './client'
-import type { CronPreview, ListTasksResult, NotifyConfig, RunBatch, RunTaskParams, RunTaskResult, SortField, SortOrder, Status, Task, TaskStats, TaskWriteDTO } from '../types'
+import type { CronPreview, ListTasksResult, NotifyConfig, ActiveRun, RunBatch, RunTaskParams, RunTaskResult, SortField, SortOrder, Status, Task, TaskStats, TaskWriteDTO } from '../types'
 
 export const listTasks = (params?: {
   status?: string
@@ -35,3 +35,5 @@ export const getNotifyConfig = () => http.get<unknown, NotifyConfig>('/notify/co
 export const sendTestNotify = () => http.post('/notify/test')
 
 export const previewCron = (schedule: string) => http.post<unknown, CronPreview>('/tasks/cron/preview', { schedule })
+
+export const getActiveRuns = () => http.get<unknown, ActiveRun[]>('/tasks/runs/active')

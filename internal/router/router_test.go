@@ -27,6 +27,7 @@ func TestSetupRouterRequiresAuth(t *testing.T) {
 		{http.MethodPost, "/api/auth/register", http.StatusNotFound},
 		{http.MethodGet, "/api/tasks/x/run/y", http.StatusUnauthorized},
 		{http.MethodPost, "/api/tasks/cron/preview", http.StatusUnauthorized},
+		{http.MethodGet, "/api/tasks/runs/active", http.StatusUnauthorized},
 		{http.MethodPost, "/api/tasks/x/run", http.StatusUnauthorized},
 		{http.MethodPost, "/api/allowed-targets/check", http.StatusUnauthorized},
 		{http.MethodGet, "/api/users/invites", http.StatusUnauthorized},

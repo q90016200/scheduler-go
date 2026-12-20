@@ -172,12 +172,22 @@ func (ctrl *TaskController) RunTaskHandler(c *gin.Context) {
 // 找不到的 batch_id（或不屬於該任務）不報 404，而是 running=false、logs 為空陣列
 func (ctrl *TaskController) GetRunBatchHandler(c *gin.Context) {
 	batchID := c.Param("batch_id")
-	running, logs, err := ctrl.services.TaskServices.GetRunBatch(c.Param("id"), batchID)
+	running, completed, logs, err := ctrl.services.TaskServices.GetRunBatch(c.Param("id"), batchID)
 	if err != nil {
 		failErr(c, err, "批次不存在", "查詢批次失敗")
 		return
 	}
-	response.Success(c, gin.H{"batch_id": batchID, "running": running, "logs": logs}, "查詢成功")
+	response.Success(c, gin.H{"batch_id": batchID, "running": running, "completed": completed, "logs": logs}, "查詢成功")
+}
+
+// ActiveRunsHandler 全站進行中的「立即執行」批次，任何登入者可看
+func (ctrl *TaskController) ActiveRunsHandler(c *gin.Context) {
+	bs, err := ctrl.services.TaskServices.ListActiveRunBatches()
+	if err != nil {
+		failInternal(c, err, "查詢進行中批次失敗")
+		return
+	}
+	response.Success(c, bs, "查詢成功")
 }
 
 // CancelTaskRunHandler 取消任務目前進行中的「立即執行」重複批次

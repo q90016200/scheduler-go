@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -193,7 +195,8 @@ func RunTaskNow(cs *CronScheduler, task *models.Task, repeat int, intervalMs int
 		return "", ErrTooManyBatches
 	}
 	ctx, cancel := context.WithCancel(cs.baseCtx)
-	cs.runBatches[task.ID] = runBatch{id: batchID, cancel: cancel}
+	completed := new(atomic.Int32)
+	cs.runBatches[task.ID] = runBatch{id: batchID, taskID: task.ID, startedAt: time.Now(), repeat: repeat, completed: completed, cancel: cancel}
 	cs.batchWG.Add(1)
 	cs.runBatchesMu.Unlock()
 
@@ -220,6 +223,7 @@ func RunTaskNow(cs *CronScheduler, task *models.Task, repeat int, intervalMs int
 				return
 			}
 			runOnce(ctx)
+			completed.Add(1)
 		}
 	}()
 	return batchID, nil
@@ -232,6 +236,27 @@ func IsBatchRunning(cs *CronScheduler, taskID, batchID string) bool {
 	defer cs.runBatchesMu.Unlock()
 	b, exists := cs.runBatches[taskID]
 	return exists && b.id == batchID
+}
+
+// ActiveBatch 進行中的「立即執行」批次快照
+type ActiveBatch struct {
+	TaskID    string    `json:"task_id"`
+	BatchID   string    `json:"batch_id"`
+	StartedAt time.Time `json:"started_at"`
+	Repeat    int       `json:"repeat"`
+	Completed int       `json:"completed"`
+}
+
+// ActiveBatches 全站進行中的批次（依開始時間升冪），在 runBatchesMu 下快照
+func ActiveBatches(cs *CronScheduler) []ActiveBatch {
+	cs.runBatchesMu.Lock()
+	out := make([]ActiveBatch, 0, len(cs.runBatches))
+	for _, b := range cs.runBatches {
+		out = append(out, ActiveBatch{b.taskID, b.id, b.startedAt, b.repeat, int(b.completed.Load())})
+	}
+	cs.runBatchesMu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.Before(out[j].StartedAt) })
+	return out
 }
 
 // CancelTaskRun 取消任務目前進行中的「立即執行」重複批次：取消批次 ctx，會中斷進行中的那次呼叫（含重試等待），剩下的次數也不再執行

@@ -9,6 +9,7 @@ export interface RunEntry {
   taskName: string
   repeat: number
   logs: ExecutionLog[]
+  completed: number
   finished: boolean
   lostContact: boolean
   cancelling: boolean
@@ -47,6 +48,7 @@ export const useRunsStore = defineStore('runs', () => {
       const b = await getRunBatch(e.taskId, batchId)
       failures.set(batchId, 0)
       e.logs = b.logs
+      e.completed = b.completed
       if (!b.running) {
         e.finished = true
         stop(batchId)
@@ -71,13 +73,38 @@ export const useRunsStore = defineStore('runs', () => {
       taskName: task.name,
       repeat: params.repeat,
       logs: [],
+      completed: 0,
       finished: false,
       lostContact: false,
       cancelling: false,
     }
     drawerBatchId.value = r.batch_id
-    await poll(r.batch_id)
-    if (!entries.value[r.batch_id]?.finished) timers.set(r.batch_id, setInterval(() => poll(r.batch_id), 1000))
+    await track(r.batch_id)
+  }
+
+  async function track(batchId: string) {
+    await poll(batchId)
+    if (!entries.value[batchId]?.finished) timers.set(batchId, setInterval(() => poll(batchId), 1000))
+  }
+
+  // 接手別處（其他瀏覽器／重新整理前）開的批次：只輪詢進度，不重複建立
+  async function adopt(run: { batch_id: string; task_id: string; task_name: string; repeat: number }) {
+    drawerTask.value = { id: run.task_id, name: run.task_name } as Task
+    drawerBatchId.value = run.batch_id
+    drawerOpen.value = true
+    if (entries.value[run.batch_id]) return
+    entries.value[run.batch_id] = {
+      batchId: run.batch_id,
+      taskId: run.task_id,
+      taskName: run.task_name,
+      repeat: run.repeat,
+      logs: [],
+      completed: 0,
+      finished: false,
+      lostContact: false,
+      cancelling: false,
+    }
+    await track(run.batch_id)
   }
 
   // 取消後不立刻標記完成：繼續輪詢到 running=false，被取消那次嘗試的紀錄才會出現
@@ -113,5 +140,5 @@ export const useRunsStore = defineStore('runs', () => {
     for (const [id, e] of Object.entries(entries.value)) if (e.finished || e.lostContact) delete entries.value[id]
   }
 
-  return { entries, active, current, drawerTask, drawerBatchId, drawerOpen, start, cancel, openFor, openBatch, closeDrawer }
+  return { entries, active, current, drawerTask, drawerBatchId, drawerOpen, start, adopt, cancel, openFor, openBatch, closeDrawer }
 })

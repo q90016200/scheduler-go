@@ -94,7 +94,7 @@ type UpdateTaskStatusReq struct {
 // RunTaskRequest 立即執行任務的參數；Repeat/IntervalMs 為 0（未帶 body 或欄位省略）時
 // 由 controller 補上預設值 1 次 / 1000ms，不當成驗證錯誤
 type RunTaskRequest struct {
-	Repeat     int `json:"repeat" validate:"omitempty,min=1,max=50"`
+	Repeat     int `json:"repeat" validate:"omitempty,min=1,max=1000"`
 	IntervalMs int `json:"interval_ms" validate:"omitempty,min=100,max=60000"`
 }
 

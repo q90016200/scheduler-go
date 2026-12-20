@@ -11,7 +11,7 @@ const form = reactive({ repeat: 1, intervalMs: 1000 })
 const submitting = ref(false)
 
 const entry = computed(() => runs.current)
-const completed = computed(() => entry.value?.logs.filter((l) => l.is_final_attempt).length ?? 0)
+const completed = computed(() => entry.value?.completed ?? 0)
 const percent = computed(() => (entry.value ? Math.min(100, Math.round((completed.value / entry.value.repeat) * 100)) : 0))
 
 async function submit() {
@@ -44,10 +44,17 @@ async function cancel() {
     size="min(640px, 100vw)"
     @update:model-value="(v: boolean) => !v && runs.closeDrawer()"
   >
+    <el-alert
+      type="warning"
+      show-icon
+      :closable="false"
+      style="margin-bottom: 12px"
+      title="立即執行不會與排程互斥：若排程時間到會同時執行，請避免對不可重複執行的任務使用。"
+    />
     <template v-if="!entry">
       <el-form label-width="100px" @submit.prevent="submit">
         <el-form-item label="重複次數">
-          <el-input-number v-model="form.repeat" :min="1" :max="50" />
+          <el-input-number v-model="form.repeat" :min="1" :max="1000" />
         </el-form-item>
         <el-form-item label="呼叫間隔">
           <el-input-number v-model="form.intervalMs" :min="100" :max="60000" :step="100" />
@@ -67,7 +74,8 @@ async function cancel() {
         :title="`已連續 ${MAX_POLL_FAILURES} 秒無法取得批次進度，停止更新。批次可能仍在後端執行，請稍後到執行紀錄查看。`"
       />
       <p style="margin: 12px 0" class="num">已收到 {{ completed }} / {{ entry.repeat }} 筆執行結果</p>
-      <div class="scroll-x"><ExecutionLogTable :logs="entry.logs" /></div>
+      <p v-if="entry.completed > entry.logs.length" class="muted" style="margin-bottom: 8px">僅顯示最新 {{ entry.logs.length }} 筆，完整紀錄請到執行紀錄頁查看。</p>
+      <div class="scroll-x"><ExecutionLogTable :logs="[...entry.logs].reverse()" /></div>
       <p class="muted" style="margin-top: 12px">關閉抽屜不會停止尚未執行的次數，需按「取消批次」；進行中的批次會顯示在側欄上方。</p>
     </template>
 

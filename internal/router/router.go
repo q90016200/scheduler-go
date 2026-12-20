@@ -86,6 +86,7 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 		taskRoutes.PUT("/:id", taskController.UpdateTaskHandler)
 		taskRoutes.DELETE("/:id", taskController.DeleteTaskHandler)
 		taskRoutes.PATCH("/:id/status", taskController.UpdateTaskStatusHandler)
+		taskRoutes.GET("/runs/active", taskController.ActiveRunsHandler)
 		taskRoutes.POST("/:id/run", taskController.RunTaskHandler)
 		taskRoutes.DELETE("/:id/run", taskController.CancelTaskRunHandler)
 		taskRoutes.GET("/:id/run/:batch_id", taskController.GetRunBatchHandler)

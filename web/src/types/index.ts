@@ -204,7 +204,17 @@ export interface RunTaskResult {
 export interface RunBatch {
   batch_id: string
   running: boolean
-  logs: ExecutionLog[]
+  completed: number // 已結束的呼叫數（is_final_attempt）
+  logs: ExecutionLog[] // 只含最新 100 筆
+}
+
+export interface ActiveRun {
+  task_id: string
+  task_name: string
+  batch_id: string
+  started_at: string
+  repeat: number
+  completed: number
 }
 
 export type UserWriteDTO = {

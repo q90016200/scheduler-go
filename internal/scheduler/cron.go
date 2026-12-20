@@ -14,13 +14,18 @@ import (
 	"gorm.io/gorm"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // runBatch 進行中的「立即執行」批次：id 對應 TaskExecutionLog.BatchID，cancel 用來中止整個批次
 type runBatch struct {
-	id     string
-	cancel context.CancelFunc
+	id        string
+	taskID    string
+	startedAt time.Time
+	repeat    int
+	completed *atomic.Int32 // 已結束的 runOnce 次數（含重試的整個 run 算一次）
+	cancel    context.CancelFunc
 }
 
 // CronScheduler 全局的排程器實例
