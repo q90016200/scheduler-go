@@ -158,6 +158,31 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 
 關機時會先中止並等待進行中的排程與立即執行批次（兩段各最長 10 秒），再關閉 HTTP 服務（最長 10 秒），最壞約 30 秒，總計可能超過 Docker 預設 10 秒的 stop 寬限：`docker run` 需加 `--stop-timeout 30`（compose 用 `stop_grace_period: 30s`）。
 
+## VM 部署（不用 Docker）
+
+在本機編譯，只把成品傳到 Linux VM，用 systemd 跑。VM 不需要裝 Go、Node 或 Docker。第一次與之後更新都是同一個指令：
+
+```bash
+./deploy.sh user@vm          # VM 是 x86
+./deploy.sh user@vm arm64    # VM 是 arm
+```
+
+**執行前**：VM 上要先有 `/opt/schedule-go/.env`（腳本不會傳它；設定值參考上面「部署前請調整 `.env`」，`POSTGRES_HOST` 直接填 VM 連得到的位址）。登入的 ssh 使用者要有 sudo 權限，服務就用這個使用者執行。
+
+**腳本做的事**（`deploy.sh` 在本機、`deploy/remote.sh` 在 VM）：編前端與 `server`/`migrate`/`admin` → rsync 到 VM → 安裝到 `/opt/schedule-go`（舊的 `server` 備份為 `server.prev`）→ 安裝 systemd 與 journal 設定（`deploy/`）→ 跑 `./migrate` → 重啟 → 等 `/healthz` 通過。migrate 失敗會中止，舊版繼續跑；沒有自動回滾，要回滾就把 `server.prev` 換回 `server` 再 `systemctl restart schedule-go`。
+
+**第一次上線**建管理員：`cd /opt/schedule-go && ./admin create --admin alice`。接著照上面的「上線後第一件事」到「允許目標」加目標。
+
+**Log**：
+- `logs/app.log` 程式自己輪替（每檔 10MB、留 5 份、10 天）。
+- stdout 進獨立的 journal namespace，只保留 14 天、500MB，不影響 VM 上其他服務（`deploy/journald@schedule-go.conf`，需 systemd 245+）。看 log 要加 namespace：
+
+```bash
+journalctl --namespace=schedule-go -u schedule-go -f
+systemctl status schedule-go
+curl localhost:8080/healthz
+```
+
 ## 環境變數 (.env)
 
 | 變數 | 說明 | 預設 |
