@@ -42,6 +42,7 @@ async function cancel() {
     :model-value="runs.drawerOpen"
     :title="runs.drawerTask ? `立即執行：${runs.drawerTask.name} ${shortId(runs.drawerTask.id)}` : '立即執行'"
     size="min(640px, 100vw)"
+    :close-on-click-modal="false"
     @update:model-value="(v: boolean) => !v && runs.closeDrawer()"
   >
     <el-alert
