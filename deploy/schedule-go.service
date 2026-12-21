@@ -1,0 +1,21 @@
+[Unit]
+Description=schedule-go
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=__USER__
+WorkingDirectory=/opt/schedule-go
+ExecStart=/opt/schedule-go/server
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/schedule-go/logs
+LogNamespace=schedule-go
+
+[Install]
+WantedBy=multi-user.target
