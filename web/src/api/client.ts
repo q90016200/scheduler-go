@@ -63,7 +63,8 @@ http.interceptors.response.use(
   (err) => {
     if (err.response?.status === 401) {
       useAuthStore().user = null
-      if (router.currentRoute.value.name !== 'login') {
+      // /auth/me 的 401 由路由守衛處理；這裡也導走的話，冷啟動時 /invite 之類的公開頁會被踢去登入
+      if (err.config?.url !== '/auth/me' && router.currentRoute.value.name !== 'login') {
         router.push({ name: 'login', query: { redirect: router.currentRoute.value.fullPath } })
       }
     }
