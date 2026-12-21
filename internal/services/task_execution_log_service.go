@@ -165,7 +165,7 @@ func (s *TaskExecutionLogService) GetDashboardStats() (*models.DashboardStats, e
 		return nil, err
 	}
 
-	var topFailing []models.DashboardFailingTask
+	topFailing := []models.DashboardFailingTask{} // 非 nil：沒資料時 JSON 是 [] 不是 null
 	if err := s.dashboardStatsQuery().
 		Joins("JOIN tasks ON tasks.id = task_execution_logs.task_id").
 		Where("task_execution_logs.created_at >= ? AND task_execution_logs.status = ?", cutoff, models.EXEC_STATUS_FAILED).
@@ -177,7 +177,7 @@ func (s *TaskExecutionLogService) GetDashboardStats() (*models.DashboardStats, e
 		return nil, err
 	}
 
-	var currentlyFailing []models.DashboardTaskRef
+	currentlyFailing := []models.DashboardTaskRef{}
 	if err := s.db.Model(&models.Task{}).
 		Where("consecutive_failures > 0").
 		Select("id AS task_id, name AS task_name").
