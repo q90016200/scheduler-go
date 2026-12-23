@@ -8,6 +8,7 @@ import (
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/ssrf"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ErrBadInput 使用者輸入的問題（endpoint 不在允許清單、headers 用了遮罩值…），controller 回 400，訊息直接給使用者看
@@ -75,15 +76,17 @@ func (s *AllowedTargetService) Create(req models.CreateAllowedTargetReq, created
 	return row, s.Reload()
 }
 
-func (s *AllowedTargetService) Delete(id string) error {
-	res := s.db.Where("id = ?", id).Delete(&models.AllowedTarget{})
+// Delete 回傳被刪掉的那一條（通知要寫是哪個目標）
+func (s *AllowedTargetService) Delete(id string) (*models.AllowedTarget, error) {
+	var row models.AllowedTarget
+	res := s.db.Clauses(clause.Returning{}).Where("id = ?", id).Delete(&row)
 	if res.Error != nil {
-		return res.Error
+		return nil, res.Error
 	}
 	if res.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
+		return nil, gorm.ErrRecordNotFound
 	}
-	return s.Reload()
+	return &row, s.Reload()
 }
 
 // Reload 從 DB 重新載入清單到 ssrf（啟動時、每次改動後呼叫）。

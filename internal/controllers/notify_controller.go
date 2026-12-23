@@ -6,7 +6,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/q90016200/scheduler-go/config"
+	"github.com/q90016200/scheduler-go/internal/middleware"
+	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/notify"
+	"github.com/q90016200/scheduler-go/internal/ssrf"
 	"github.com/q90016200/scheduler-go/pkg/logger"
 	"github.com/q90016200/scheduler-go/pkg/response"
 )
@@ -35,7 +38,16 @@ func (ctrl *NotifyController) TestNotifyHandler(c *gin.Context) {
 	response.Success(c, gin.H{}, "測試訊息已送出")
 }
 
-// securityNotify 帳號安全事件通知，統一附上 IP
+// securityNotify 安全事件通知，統一附上 IP
 func securityNotify(c *gin.Context, format string, args ...any) {
 	notify.Security(fmt.Sprintf(format, args...) + "\nIP：" + c.ClientIP())
+}
+
+// taskNotify 任務變更通知。只寫目標主機，不寫完整 endpoint（網址參數可能帶 token）
+func taskNotify(c *gin.Context, action string, task *models.Task) {
+	host, err := ssrf.TargetHost(task.Type, task.Endpoint)
+	if err != nil {
+		host = "（無法解析）"
+	}
+	securityNotify(c, "%s %s任務「%s」（%s），目標 %s", middleware.CurrentUser(c).UserName, action, task.Name, task.Status, host)
 }

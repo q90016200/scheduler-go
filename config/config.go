@@ -1,8 +1,11 @@
 package config
 
 import (
+	"errors"
 	"log"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -65,19 +68,12 @@ func (c Config) IsDevelopment() bool {
 
 // LoadConfig 載入配置
 func LoadConfig() {
-	viper.SetConfigFile(".env")
-	viper.AutomaticEnv() // 支援環境變數
-
-	if err := viper.ReadInConfig(); err != nil {
-		log.Printf("沒有找到 .env 配置文件，將使用環境變數: %v", err)
-	}
+	readSources("APP_SECRET", "POSTGRES_PASSWORD", "TELEGRAM_BOT_TOKEN")
 
 	viper.SetDefault("APP_ENV", "development")
 	viper.SetDefault("SESSION_MAX_AGE", 604800)
 	viper.SetDefault("COOKIE_SECURE", true)
 	viper.SetDefault("EXECUTION_LOG_RETENTION_DAYS", 120)
-	viper.SetDefault("TIMEZONE", "Asia/Taipei")
-	viper.SetDefault("POSTGRES_SSLMODE", "disable")
 	viper.SetDefault("POSTGRES_MAX_OPEN_CONNS", 25)
 	viper.SetDefault("POSTGRES_MAX_IDLE_CONNS", 5)
 	viper.SetDefault("POSTGRES_CONN_MAX_LIFETIME_MINUTES", 60)
@@ -126,13 +122,12 @@ func LoadConfig() {
 		}
 	}
 
-	location, err := time.LoadLocation(viper.GetString("TIMEZONE"))
-	if err != nil {
-		log.Fatalf("TIMEZONE 無效: %v", err)
+	// 只填一半會讓通知默默關閉，以為有通知其實沒有
+	if (viper.GetString("TELEGRAM_BOT_TOKEN") == "") != (viper.GetString("TELEGRAM_CHAT_ID") == "") {
+		log.Fatalf("TELEGRAM_BOT_TOKEN 與 TELEGRAM_CHAT_ID 要一起設定（或都留空關閉通知）")
 	}
-	// TIMEZONE 直接設成 time.Local：cron 排程（robfig/cron 預設用 time.Local）、DB 連線 TimeZone、日誌時間戳共用，
-	// 不受主機/容器本機時區影響
-	time.Local = location
+
+	setTimezone()
 
 	AppConfig = Config{
 		AppEnv:                    viper.GetString("APP_ENV"),
@@ -187,6 +182,45 @@ func LoadConfig() {
 	if len(AppConfig.AppSecret) < 32 {
 		log.Fatalf("APP_SECRET 至少要 32 個字元（可用 openssl rand -base64 32 產生）")
 	}
+}
+
+// readSources 讀 .env 與環境變數，再用 systemd credentials 蓋過 secrets 裡的 key。
+// VM 部署時密碼由 schedule-go-secrets 加密存放，systemd 啟動服務才解密到 $CREDENTIALS_DIRECTORY（一個 key 一個檔）；
+// 本機開發與 Docker 沒有這個目錄，照舊從 .env／環境變數讀
+func readSources(secrets ...string) {
+	viper.SetConfigFile(".env")
+	viper.AutomaticEnv() // 支援環境變數
+
+	if err := viper.ReadInConfig(); err != nil {
+		log.Printf("沒有找到 .env 配置文件，將使用環境變數: %v", err)
+	}
+	viper.SetDefault("TIMEZONE", "Asia/Taipei")
+	viper.SetDefault("POSTGRES_SSLMODE", "disable")
+
+	dir := os.Getenv("CREDENTIALS_DIRECTORY")
+	if dir == "" {
+		return
+	}
+	for _, key := range secrets {
+		b, err := os.ReadFile(filepath.Join(dir, key))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			log.Fatalf("讀取 credential %s 失敗: %v", key, err)
+		}
+		viper.Set(key, strings.TrimRight(string(b), "\r\n"))
+	}
+}
+
+// setTimezone TIMEZONE 直接設成 time.Local：cron 排程（robfig/cron 預設用 time.Local）、DB 連線 TimeZone、
+// 日誌時間戳共用，不受主機/容器本機時區影響
+func setTimezone() {
+	location, err := time.LoadLocation(viper.GetString("TIMEZONE"))
+	if err != nil {
+		log.Fatalf("TIMEZONE 無效: %v", err)
+	}
+	time.Local = location
 }
 
 // ParsePrefixes 解析逗號分隔的 IP / CIDR 清單（單一 IP 視為 /32 或 /128），空字串回傳 nil。

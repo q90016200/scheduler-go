@@ -4,10 +4,12 @@ schdule-go/
 ├── cmd/
 │   ├── admin/              # 伺服器端管理工具：建立使用者/管理員、邀請連結、重設 2FA (go run ./cmd/admin create --admin <name>)
 │   │   └── main.go
+│   ├── audit/              # 每日比對：DB 被偷改時發 Telegram（VM 部署用，見「每日比對」）
 │   └── migrate/            # 資料庫遷移工具 (go run cmd/migrate/migrate.go)
 │       └── migrate.go
 ├── config/                 # 配置檔案和初始化
 │   └── config.go
+├── deploy/                 # VM 部署：systemd 設定、remote.sh、密碼工具 schedule-go-secrets、audit-role.sql
 ├── docker/                 # 本地開發用 docker-compose（postgres）
 │   ├── docker-compose.yaml
 │   └── postgres/
@@ -35,7 +37,7 @@ schdule-go/
 │   ├── scheduler/          # cron 排程器，執行 http/rpc 任務、記錄執行結果、清除過期紀錄
 │   │   ├── cron.go              # cron.Recover 防護、每分鐘 poller、只能連允許目標的 resty client
 │   │   └── jobs.go
-│   ├── notify/             # Telegram 通知（任務失敗/恢復、帳號安全事件）
+│   ├── notify/             # Telegram 通知（任務失敗/恢復、安全事件）
 │   ├── ssrf/               # 任務只能連到「允許目標」清單（ssrf.go，見下方「安全性」）
 │   ├── middleware/         # 中介軟體
 │   │   ├── auth_middleware.go  # session 登入、管理員、跨站請求（CSRF）防護
@@ -167,11 +169,46 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 ./deploy.sh user@vm arm64    # VM 是 arm
 ```
 
-**執行前**：VM 上要先有 `/opt/schedule-go/.env`（腳本不會傳它；設定值參考上面「部署前請調整 `.env`」，`POSTGRES_HOST` 直接填 VM 連得到的位址）。登入的 ssh 使用者要有 sudo 權限，服務就用這個使用者執行。
+**執行前**：
 
-**腳本做的事**（`deploy.sh` 在本機、`deploy/remote.sh` 在 VM）：編前端與 `server`/`migrate`/`admin` → rsync 到 VM → 安裝到 `/opt/schedule-go`（舊的 `server` 備份為 `server.prev`）→ 安裝 systemd 與 journal 設定（`deploy/`）→ 跑 `./migrate` → 重啟 → 等 `/healthz` 通過。migrate 失敗會中止，舊版繼續跑；沒有自動回滾，要回滾就把 `server.prev` 換回 `server` 再 `systemctl restart schedule-go`。
+- 你的電腦（執行 `deploy.sh` 的那台）要有 Go（版本見 `go.mod`）、Node.js 22 以上（含 npm）、`rsync`、`ssh`，因為程式是在這裡編好才傳過去。
+- VM 的 systemd 要 250 以上（Ubuntu 24.04+、Debian 12+、RHEL 9+；Ubuntu 22.04 是 249，不能用；用 `systemctl --version` 看），要有 `rsync`、`curl`。
+- ssh 使用者要有 sudo 權限。
+- VM 上要先有 `/opt/schedule-go/.env`（腳本不會傳它；設定值參考上面「部署前請調整 `.env`」，`POSTGRES_HOST` 直接填 VM 連得到的位址）。**密碼不要放進去**，有 `APP_SECRET`、`POSTGRES_PASSWORD`、`TELEGRAM_BOT_TOKEN` 的值部署會停下來。
 
-**第一次上線**建管理員：`cd /opt/schedule-go && ./admin create --admin alice`。接著照上面的「上線後第一件事」到「允許目標」加目標。
+最少要有：
+
+```
+APP_ENV=production
+SERVER_PORT=8080
+POSTGRES_HOST=
+POSTGRES_PORT=5432
+POSTGRES_USER=
+POSTGRES_DATABASE=
+TELEGRAM_CHAT_ID=
+```
+
+**第一次部署會請你輸入密碼**（畫面不顯示）：
+
+| 名稱 | 可以留空嗎 |
+|---|---|
+| `POSTGRES_PASSWORD` | 不行 |
+| `APP_SECRET` | 按 Enter 自動產生。**產生後用 `sudo schedule-go-secrets show APP_SECRET` 抄一份到密碼 app**，弄丟的話所有人的 2FA 都要重綁。DB 已經有人在用時要貼舊的那個 |
+| `TELEGRAM_BOT_TOKEN` | 可以，但不會有任何通知；要和 `.env` 的 `TELEGRAM_CHAT_ID` 一起填或一起空，只填一半部署會停、服務不啟動 |
+
+密碼用 `systemd-creds` 加密存在 `/etc/schedule-go/secrets/`，服務啟動時 systemd 才解密給它。加密金鑰在同一台主機（`/var/lib/systemd/credential.secret`，只有 root 能讀），所以擋得住一般帳號、單獨外流的設定檔，**擋不住 root 或整顆硬碟被拿走**。
+
+```bash
+sudo schedule-go-secrets list                    # 哪些設定了（不顯示內容）
+sudo schedule-go-secrets set POSTGRES_PASSWORD   # 換密碼，之後 sudo systemctl restart schedule-go
+sudo schedule-go-secrets rm TELEGRAM_BOT_TOKEN   # 刪除
+```
+
+**權限**：服務用專用帳號 `schedule-go` 執行（不能登入、不能 sudo）。程式與 `.env` 歸 root，服務只能寫 `logs/`。
+
+**腳本做的事**（`deploy.sh` 在本機、`deploy/remote.sh` 在 VM）：編前端與 `server`/`migrate`/`admin`/`audit` → rsync 到 VM → 檢查 systemd 版本、`.env` 與密碼（有問題就停，不動正在跑的版本）→ 安裝到 `/opt/schedule-go`（舊的 `server` 備份為 `server.prev`）→ 安裝 systemd 與 journal 設定（`deploy/`）→ 跑 `./migrate` → 重啟 → 等 `/healthz` 通過。migrate 失敗會中止，舊版繼續跑；沒有自動回滾，要回滾就把 `server.prev` 換回 `server` 再 `systemctl restart schedule-go`。
+
+**第一次上線**建管理員：`sudo schedule-go-run admin create --admin alice`。VM 上的 `admin`、`migrate` 都要用 `sudo schedule-go-run` 執行，直接跑會讀不到密碼。接著照上面的「上線後第一件事」到「允許目標」加目標。
 
 **Log**：
 - `logs/app.log` 程式自己輪替（每檔 10MB、留 5 份、10 天）。
@@ -183,13 +220,48 @@ systemctl status schedule-go
 curl localhost:8080/healthz
 ```
 
+**開關**：
+
+```bash
+sudo systemctl restart schedule-go          # 重啟
+sudo systemctl stop schedule-go             # 停止，重開機後會再啟動
+sudo systemctl disable --now schedule-go    # 停止，重開機也不啟動（再跑一次 deploy.sh 會重新打開）
+```
+
+### 每日比對
+
+每天早上 9 點（台北時間）比對 6 張表：`users`、`passkeys`、`user_totps`、`recovery_codes`、`allowed_targets`、`tasks`，跟上次的快照不同就發 Telegram。**沒變也會發，哪天沒收到就是有問題。** 它是獨立的小程式，由 systemd timer 用 root 執行、跑完就結束，服務被駭也關不掉它。
+
+設定（第一次部署完、表都建好之後做）：
+
+1. 建唯讀 DB 帳號：用 DB 管理員執行 `deploy/audit-role.sql`，再於 `psql` 打 `\password schedule_go_audit` 設密碼。
+2. 在 Telegram 開**第二隻 bot** 和**另一個聊天室**（都不能和主服務相同，否則服務被駭就能假冒「沒有變動」）。
+3. VM 的 `/opt/schedule-go/.env` 加上 `AUDIT_POSTGRES_USER=schedule_go_audit` 與 `AUDIT_TELEGRAM_CHAT_ID=…`。
+4. `sudo schedule-go-secrets init-audit`（輸入 DB 密碼與 bot token）。
+5. 再跑一次 `./deploy.sh`，它會啟用排程。四個設定只有一部分時部署會停。
+6. `sudo systemctl start schedule-go-audit` 馬上跑一次，建立基準。確認訊息裡的管理員名單正確。
+
+```bash
+systemctl list-timers schedule-go-audit.timer                      # 下次什麼時候跑
+journalctl --namespace=schedule-go -u schedule-go-audit -n 50      # 完整變動清單（Telegram 放不下時看這裡）
+sudo systemctl disable --now schedule-go-audit.timer               # 關掉（再部署會重新打開）
+```
+
+- 平常 `systemctl status schedule-go-audit` 顯示 `inactive` 是正常的。
+- 收到變動時，跟平常的「安全通知」對：那邊沒有的，就是有人直接改 DB（或用了 `./admin`）。
+- 快照在 `/var/lib/schedule-go-audit/snapshot.json`，只有 root 能讀。帳號名稱、狀態、排程這類欄位存原值，其餘（密碼、headers、endpoint、payload 等）只存 SHA-256。
+- 平常就會自己變的欄位不比（登入時間、連續失敗次數、`updated_at`、passkey 計數器等）。升級版本新增欄位時會通知一行「多了欄位」。
+- 發送成功才換新快照。送不出去或 DB 連不上時每 5 分鐘重試，最多跑 3 次。
+
+**擋不住的**：root 被拿走；服務被駭後密碼被讀走；直接塞假的 `sessions`；在兩次比對之間改了又改回去。
+
 ## 環境變數 (.env)
 
 | 變數 | 說明 | 預設 |
 |---|---|---|
 | `APP_ENV` | 應用程式環境（`development`/`production` 等）。非 `development` 時 gin 用 release 模式、stdout log 改 JSON、預設 `LOG_LEVEL` 為 `info` | `development` |
 | `SERVER_PORT` | Gin 監聽埠（必填） | - |
-| `APP_SECRET` | 應用程式金鑰（必填，至少 32 字元），用來加密 2FA 金鑰；太短或缺少會在啟動時 `log.Fatalf`。更換後所有人的 2FA 失效 | - |
+| `APP_SECRET` | 應用程式金鑰（必填，至少 32 字元；VM 部署放 `schedule-go-secrets`，不放 `.env`），用來加密 2FA 金鑰；太短或缺少會在啟動時 `log.Fatalf`。更換後所有人的 2FA 失效 | - |
 | `SESSION_MAX_AGE` | 登入 session 最長有效秒數，到期要重新登入 | `604800`（7 天） |
 | `COOKIE_SECURE` | session cookie 是否只走 HTTPS。純 http 環境要設 `false` | `true` |
 | `ALLOWED_CLIENT_IPS` | 允許連進來的來源 IP / CIDR（逗號分隔）；網頁與 API 都擋，`/healthz` 不擋。留空 = 不限制。格式錯誤會啟動失敗。被擋時頁面會顯示伺服器看到的 IP | 空 |
@@ -198,10 +270,11 @@ curl localhost:8080/healthz
 | `EXECUTION_LOG_RETENTION_DAYS` | 任務執行紀錄保留天數，超過會被每日排程清除 | `120` |
 | `TIMEZONE` | 應用時區（IANA 名稱）。cron 排程、資料庫連線 `TimeZone`、日誌時間戳（`time.Local`）都以此為準，不受主機/容器本機時區影響；無效值會在啟動時 `log.Fatalf`。單一任務可在排程前加 `CRON_TZ=` 覆寫，如 `CRON_TZ=Asia/Tokyo 0 9 * * *` | `Asia/Taipei` |
 | `LOG_LEVEL` | logrus 最低輸出等級（`debug`/`info`/`warn`/`error`...） | 開發環境 `debug`，其餘 `info` |
-| `POSTGRES_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_DATABASE` | PostgreSQL 連線資訊，必填；任一項缺少會在啟動時 `log.Fatalf` | - |
+| `POSTGRES_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_DATABASE` | PostgreSQL 連線資訊，必填；任一項缺少會在啟動時 `log.Fatalf`。`_PASSWORD` 在 VM 部署放 `schedule-go-secrets` | - |
 | `POSTGRES_SSLMODE` / `_MAX_OPEN_CONNS` / `_MAX_IDLE_CONNS` / `_CONN_MAX_LIFETIME_MINUTES` | 選填 | `disable` / `25` / `5` / `60` |
-| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | 唯一的通知管道（任務失敗/恢復、帳號安全事件都送到這個 chat）；任一項留空 = 全部通知關閉 | - |
-| `TELEGRAM_TASK_TOPIC_ID` / `TELEGRAM_SECURITY_TOPIC_ID` | 選填。群組開了「主題」時，任務通知、帳號安全通知各送到哪個 topic（`message_thread_id`，topic 內訊息連結 `t.me/c/<群組>/<topic>/<訊息>` 中間的數字）；留空送到群組主畫面；不是正整數會在啟動時 `log.Fatalf` | - |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | 唯一的通知管道（任務失敗/恢復、安全事件都送到這個 chat）；兩個都留空 = 全部通知關閉（正式環境啟動時記一行警告），只填一個啟動失敗。token 在 VM 部署放 `schedule-go-secrets` | - |
+| `TELEGRAM_TASK_TOPIC_ID` / `TELEGRAM_SECURITY_TOPIC_ID` | 選填。群組開了「主題」時，任務通知、安全通知各送到哪個 topic（`message_thread_id`，topic 內訊息連結 `t.me/c/<群組>/<topic>/<訊息>` 中間的數字）；留空送到群組主畫面；不是正整數會在啟動時 `log.Fatalf` | - |
+| `AUDIT_POSTGRES_USER` / `AUDIT_TELEGRAM_CHAT_ID` | 每日比對用的唯讀 DB 帳號與聊天室（只有 VM 部署用），見「每日比對」 | - |
 
 ## API 端點
 
@@ -265,9 +338,9 @@ curl localhost:8080/healthz
 
 **允許目標**（`/api/allowed-targets`）：`GET /` 回 `{targets, blocked_tasks}`（所有登入者可看；每筆規則帶 `task_count`＝被它涵蓋的任務數，`blocked_tasks` 是目前被擋的任務）、`POST /check`（body `{type, endpoint}`，回 `{allowed, error}`，任務表單即時檢查用，所有登入者可用）、`POST /`（管理員，body `{pattern, note}`；格式錯誤 400、重複 409）、`DELETE /:id`（管理員）。規則見下方「安全性」。
 
-**通知**（`/api/notify`）：`GET /config` 回傳 `{telegram_configured}`（只看 `.env` 有沒有填，不回傳 token），任務表單用它提醒「設了門檻但 Telegram 沒設定」；`POST /test`（管理員）同步送測試訊息到任務、安全兩個 topic（相同只送一次），失敗回 502 和原因。
+**通知**（`/api/notify`）：`GET /config` 回傳 `{telegram_configured}`（只看有沒有設定，不回傳 token），任務表單用它提醒「設了門檻但 Telegram 沒設定」；`POST /test`（管理員）同步送測試訊息到任務、安全兩個 topic（相同只送一次），失敗回 502 和原因。
 
-**帳號安全通知**（送到同一個 Telegram chat，都附 IP）：帳號 + IP 連續輸錯被鎖定、用備用碼通過 2FA、重新綁定 2FA、重新產生備用碼、新增 passkey、改自己的密碼、管理員建立帳號／給管理員權限／重設別人的密碼／重設別人的 2FA、透過邀請建立帳號。每次成功登入、登出、停用/刪除帳號、刪除 passkey 不通知（不會提高風險，或太吵）。`./admin` CLI 的操作不通知（有伺服器權限的人本來就能做任何事）。
+**安全通知**（送到同一個 Telegram chat，都附 IP）：帳號 + IP 連續輸錯被鎖定、用備用碼通過 2FA、重新綁定 2FA、重新產生備用碼、新增 passkey、改自己的密碼、管理員建立帳號／給管理員權限／重設別人的密碼／重設別人的 2FA、透過邀請建立帳號、建立／修改／啟用停用／刪除任務、把群組存成停用或刪除群組、新增／刪除允許目標。任務通知只寫名稱與目標主機，不寫完整網址（可能帶 token）。每次成功登入、登出、停用/刪除帳號、刪除 passkey 不通知（不會提高風險，或太吵）。`./admin` CLI 的操作不通知（有伺服器權限的人本來就能做任何事），但 VM 上的「每日比對」會列出來。
 
 ## 安全性
 

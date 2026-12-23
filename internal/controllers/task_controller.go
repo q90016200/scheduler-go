@@ -83,6 +83,7 @@ func (ctrl *TaskController) CreateTaskHandler(c *gin.Context) {
 		return
 	}
 
+	taskNotify(c, "建立了", task)
 	response.Success(c, task, "任務已建立")
 }
 
@@ -105,6 +106,7 @@ func (ctrl *TaskController) UpdateTaskHandler(c *gin.Context) {
 		return
 	}
 
+	taskNotify(c, "修改了", task)
 	response.Success(c, task, "任務已更新")
 }
 
@@ -121,6 +123,7 @@ func (ctrl *TaskController) UpdateTaskStatusHandler(c *gin.Context) {
 		return
 	}
 
+	taskNotify(c, "切換了", task)
 	response.Success(c, task, "任務狀態已更新")
 }
 
@@ -207,10 +210,12 @@ func (ctrl *TaskController) CancelTaskRunHandler(c *gin.Context) {
 
 // DeleteTaskHandler 刪除任務
 func (ctrl *TaskController) DeleteTaskHandler(c *gin.Context) {
-	if err := ctrl.services.TaskServices.DeleteTask(c.Param("id")); err != nil {
+	task, err := ctrl.services.TaskServices.DeleteTask(c.Param("id"))
+	if err != nil {
 		failErr(c, err, "任務不存在", "刪除任務失敗")
 		return
 	}
+	taskNotify(c, "刪除了", task)
 	response.Success(c, nil, "任務已刪除")
 }
 
@@ -280,6 +285,10 @@ func (ctrl *TaskController) UpdateTaskGroupHandler(c *gin.Context) {
 		return
 	}
 
+	// 群組存成停用會一起停用底下的任務，等於改了任務；其餘群組修改不影響任務，不通知
+	if req.Status == models.STATUS_DISABLED {
+		securityNotify(c, "%s 儲存任務群組「%s」為停用（底下的任務一起停用）", middleware.CurrentUser(c).UserName, task.Name)
+	}
 	response.Success(c, task, "任務群組已更新")
 }
 
@@ -295,6 +304,7 @@ func (ctrl *TaskController) DeleteTaskGroupHandler(c *gin.Context) {
 	for _, task := range deactivated {
 		deactivatedTasks = append(deactivatedTasks, gin.H{"id": task.ID, "name": task.Name})
 	}
+	securityNotify(c, "%s 刪除了任務群組 #%s（停用了 %d 個任務）", middleware.CurrentUser(c).UserName, c.Param("id"), len(deactivated))
 	response.Success(c, gin.H{"deactivated_tasks": deactivatedTasks}, "任務群組已刪除")
 }
 

@@ -59,14 +59,17 @@ func (ctrl *AllowedTargetController) CreateHandler(c *gin.Context) {
 	case err != nil:
 		failInternal(c, err, "新增允許目標失敗")
 	default:
+		securityNotify(c, "%s 新增了允許目標 %s", middleware.CurrentUser(c).UserName, row.Pattern)
 		response.Success(c, row, "已新增")
 	}
 }
 
 func (ctrl *AllowedTargetController) DeleteHandler(c *gin.Context) {
-	if err := ctrl.services.AllowedTargetService.Delete(c.Param("id")); err != nil {
+	row, err := ctrl.services.AllowedTargetService.Delete(c.Param("id"))
+	if err != nil {
 		failErr(c, err, "找不到這個目標", "刪除允許目標失敗")
 		return
 	}
+	securityNotify(c, "%s 刪除了允許目標 %s", middleware.CurrentUser(c).UserName, row.Pattern)
 	response.Success(c, gin.H{}, "已刪除")
 }

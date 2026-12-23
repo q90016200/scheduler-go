@@ -1,0 +1,27 @@
+[Unit]
+Description=schedule-go 每日比對
+After=network-online.target
+Wants=network-online.target
+# Telegram 或 DB 一時連不上：隔 5 分鐘再試，最多 3 次
+StartLimitIntervalSec=1h
+StartLimitBurst=3
+
+[Service]
+# root 跑，快照只有 root 能讀寫，服務帳號碰不到
+Type=oneshot
+WorkingDirectory=/opt/schedule-go
+ExecStart=/opt/schedule-go/audit
+LoadCredentialEncrypted=AUDIT_POSTGRES_PASSWORD:/etc/schedule-go/secrets/AUDIT_POSTGRES_PASSWORD
+LoadCredentialEncrypted=AUDIT_TELEGRAM_BOT_TOKEN:/etc/schedule-go/secrets/AUDIT_TELEGRAM_BOT_TOKEN
+StateDirectory=schedule-go-audit
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5min
+TimeoutStartSec=5min
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+LogNamespace=schedule-go

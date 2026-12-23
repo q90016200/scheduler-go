@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# 用服務的帳號和密碼跑 migrate / admin（密碼加密存放，直接執行會讀不到）：
+#   sudo schedule-go-run admin create --admin alice
+#   sudo schedule-go-run migrate
+set -euo pipefail
+case ${1:-} in
+  migrate | admin) ;;
+  *) echo "用法：sudo schedule-go-run {migrate|admin} [參數…]" >&2; exit 2 ;;
+esac
+[ "$(id -u)" = 0 ] || { echo "要用 sudo 執行" >&2; exit 1; }
+bin=$1
+shift
+opts=()
+for k in APP_SECRET POSTGRES_PASSWORD TELEGRAM_BOT_TOKEN; do
+  f=/etc/schedule-go/secrets/$k
+  if [ -f "$f" ]; then opts+=(-p "LoadCredentialEncrypted=$k:$f"); fi
+done
+# 有終端機才用 --pty（輸入密碼要用），否則走管線
+if [ -t 0 ] && [ -t 1 ]; then io=--pty; else io=--pipe; fi
+exec systemd-run --quiet --collect --wait $io -p User=schedule-go -p WorkingDirectory=/opt/schedule-go \
+  -p NoNewPrivileges=true "${opts[@]}" "/opt/schedule-go/$bin" "$@"

@@ -27,6 +27,10 @@ func main() {
 	logger.Init("logs/app.log")
 	logger.Log.Info("日誌初始化完成")
 
+	if !config.AppConfig.IsDevelopment() && !config.AppConfig.NotifyConfig.TelegramConfigured() {
+		logger.Log.Warn("沒有設定 Telegram（TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID），任務失敗與安全事件都不會通知")
+	}
+
 	// 初始化資料庫
 	db, err := database.InitializeDB()
 	if err != nil {

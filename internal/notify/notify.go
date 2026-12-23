@@ -25,9 +25,9 @@ func TaskRecovered(taskID, taskName string, failures int) {
 	send(taskTopic(), fmt.Sprintf("✅ 任務恢復：%s (#%s)\n先前連續失敗 %d 次\n時間：%s", taskName, shortID(taskID), failures, time.Now().Format(timeFmt)))
 }
 
-// Security 帳號安全事件；text 由呼叫端組好（誰、做了什麼、IP）
+// Security 安全事件（帳號、任務與允許目標的變更）；text 由呼叫端組好（誰、做了什麼、IP）
 func Security(text string) {
-	send(securityTopic(), fmt.Sprintf("🔐 帳號安全：%s\n時間：%s", text, time.Now().Format(timeFmt)))
+	send(securityTopic(), fmt.Sprintf("🔐 安全通知：%s\n時間：%s", text, time.Now().Format(timeFmt)))
 }
 
 func taskTopic() string     { return config.AppConfig.NotifyConfig.TelegramTaskTopicID }
@@ -42,7 +42,7 @@ func Test(ctx context.Context) error {
 		return fmt.Errorf("任務 topic：%w", err)
 	}
 	if securityTopic() != taskTopic() {
-		if err := sendTelegram(ctx, securityTopic(), "🔔 測試訊息：帳號安全通知會送到這裡"); err != nil {
+		if err := sendTelegram(ctx, securityTopic(), "🔔 測試訊息：安全通知會送到這裡"); err != nil {
 			return fmt.Errorf("安全 topic：%w", err)
 		}
 	}
@@ -67,12 +67,17 @@ func send(topic, text string) {
 // sendTelegram topic 為空就送到群組主畫面
 func sendTelegram(ctx context.Context, topic, text string) error {
 	cfg := config.AppConfig.NotifyConfig
-	form := url.Values{"chat_id": {cfg.TelegramChatID}, "text": {text}}
+	return SendTo(ctx, cfg.TelegramBotToken, cfg.TelegramChatID, topic, text)
+}
+
+// SendTo 用指定的 bot 同步送出一則訊息（每日比對用自己的 bot 與聊天室）
+func SendTo(ctx context.Context, token, chatID, topic, text string) error {
+	form := url.Values{"chat_id": {chatID}, "text": {text}}
 	if topic != "" {
 		form.Set("message_thread_id", topic)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"https://api.telegram.org/bot"+cfg.TelegramBotToken+"/sendMessage", strings.NewReader(form.Encode()))
+		"https://api.telegram.org/bot"+token+"/sendMessage", strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}

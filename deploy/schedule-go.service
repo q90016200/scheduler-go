@@ -4,7 +4,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=__USER__
+# 專用帳號，不能登入、不能 sudo。密碼由 schedule-go-secrets 產生的
+# schedule-go.service.d/credentials.conf 載入（LoadCredentialEncrypted=）
+User=schedule-go
 WorkingDirectory=/opt/schedule-go
 ExecStart=/opt/schedule-go/server
 Restart=on-failure

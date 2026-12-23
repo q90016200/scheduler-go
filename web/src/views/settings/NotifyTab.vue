@@ -37,7 +37,7 @@ async function test() {
       </span>
     </p>
     <p class="muted" style="margin-top: 8px; line-height: 1.7">
-      Bot token 與 chat id 只能在伺服器的 <code>.env</code>（<code>TELEGRAM_BOT_TOKEN</code>、<code>TELEGRAM_CHAT_ID</code>）設定，這裡不會顯示也不能修改。
+      Bot token 與 chat id 只能在伺服器上設定（<code>TELEGRAM_BOT_TOKEN</code>、<code>TELEGRAM_CHAT_ID</code>，要兩個都填），這裡不會顯示也不能修改。
       任務要在編輯頁把「失敗通知門檻」設成大於 0 才會發送：連續失敗達門檻時通知一次，恢復時再通知一次。
     </p>
     <el-button v-if="auth.isAdmin" style="margin-top: 12px" :loading="testing" :disabled="!config?.telegram_configured" @click="test">發送測試訊息</el-button>

@@ -399,19 +399,21 @@ func (s *TaskService) CancelRunNow(id string) error {
 	return scheduler.CancelTaskRun(s.cronScheduler, id)
 }
 
-func (s *TaskService) DeleteTask(id string) error {
-	result := s.db.Where("id = ?", id).Delete(&models.Task{})
+// DeleteTask 回傳被刪掉的任務（通知要寫名稱）
+func (s *TaskService) DeleteTask(id string) (*models.Task, error) {
+	var task models.Task
+	result := s.db.Clauses(clause.Returning{}).Where("id = ?", id).Delete(&task)
 	if result.Error != nil {
 		logger.Log.Errorf("task id: %s, db.Delete err: %v", id, result.Error)
-		return result.Error
+		return nil, result.Error
 	}
 	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
+		return nil, gorm.ErrRecordNotFound
 	}
 
 	s.syncTasks([]string{id})
 
-	return nil
+	return &task, nil
 }
 
 // ListTaskGroups 支援篩選（name 模糊比對、status）、排序與分頁

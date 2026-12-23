@@ -1,0 +1,10 @@
+[Unit]
+Description=每天跑一次 schedule-go 比對
+
+[Timer]
+OnCalendar=*-*-* 09:00:00 Asia/Taipei
+# 主機那時關機的話，開機後補跑
+Persistent=true
+
+[Install]
+WantedBy=timers.target

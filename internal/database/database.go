@@ -2,6 +2,7 @@ package database
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/q90016200/scheduler-go/config"
@@ -12,15 +13,21 @@ import (
 
 // InitializeDB 初始化資料庫連接
 func InitializeDB() (*gorm.DB, error) {
-	pg := config.AppConfig.PostgresConfig
+	return Open(config.AppConfig.PostgresConfig)
+}
 
+// dsnEscaper DSN 的值用單引號包起來時要跳脫的字元；不跳脫的話密碼有空白、引號或反斜線會連不上
+var dsnEscaper = strings.NewReplacer(`\`, `\\`, `'`, `\'`)
+
+// Open 用指定的連線設定連接資料庫
+func Open(pg config.PostgresConfig) (*gorm.DB, error) {
 	// 資料庫連接字串
 	dsn := fmt.Sprintf(
-		"host=%s port=%s user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
+		"host=%s port=%s user=%s password='%s' dbname=%s sslmode=%s TimeZone=%s",
 		pg.Host,
 		pg.Port,
 		pg.Username,
-		pg.Password,
+		dsnEscaper.Replace(pg.Password),
 		pg.Database,
 		pg.SSLMode,
 		time.Local.String(),

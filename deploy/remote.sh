@@ -1,31 +1,87 @@
 #!/usr/bin/env bash
 # 由 deploy.sh 傳到 VM 後以 sudo 執行。可重複執行，第一次與之後都一樣。
+# 前半段只檢查，有問題就停，不會動到正在跑的版本。
 set -euo pipefail
 APP=/opt/schedule-go
 SRC=$(dirname "$(readlink -f "$0")")
-APPUSER=${SUDO_USER:-root}   # 用 ssh 登入的使用者來跑服務
+APPUSER=schedule-go
+SECRETS=/etc/schedule-go/secrets
+ENVFILE=$APP/.env
 
-mkdir -p $APP/logs
-[ -f $APP/.env ] || { echo "找不到 $APP/.env，請先放好再重跑"; exit 1; }
+die() { echo "!! $*" >&2; exit 1; }
+# envval <key>：讀 .env 的值（去掉引號與空白），沒有就是空字串
+envval() { { grep -E "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=" $ENVFILE || true; } | tail -1 | cut -d= -f2- | sed 's/[[:space:]]#.*//' | tr -d "\"'[:space:]"; }
+
+SYSTEMD=$(systemctl --version | awk 'NR==1{print $2}' | grep -oE '^[0-9]+')
+[ "$SYSTEMD" -ge 250 ] || die "systemd 是 $SYSTEMD，加密存放密碼要 250 以上（Ubuntu 24.04+、Debian 12+、RHEL 9+）"
+[ -f $ENVFILE ] || die "找不到 $ENVFILE，請先放好再重跑"
+for k in APP_SECRET POSTGRES_PASSWORD TELEGRAM_BOT_TOKEN AUDIT_POSTGRES_PASSWORD AUDIT_TELEGRAM_BOT_TOKEN; do
+  [ -z "$(envval $k)" ] || die "$ENVFILE 裡有明文的 $k。請刪掉那一行再重跑，密碼改用 sudo schedule-go-secrets 設定"
+done
+
+install -m 755 "$SRC/schedule-go-secrets" "$SRC/schedule-go-run" /usr/local/sbin/
+if [ ! -f $SECRETS/APP_SECRET ] || [ ! -f $SECRETS/POSTGRES_PASSWORD ]; then
+  [ -t 0 ] || die "還沒設定密碼。請在 VM 上執行 sudo schedule-go-secrets init，再重跑部署"
+  echo "==> 第一次部署，設定密碼（輸入時不會顯示）"
+  /usr/local/sbin/schedule-go-secrets init
+fi
+
+if [ -n "$(envval TELEGRAM_CHAT_ID)" ]; then
+  [ -f $SECRETS/TELEGRAM_BOT_TOKEN ] || die ".env 有 TELEGRAM_CHAT_ID 但沒有 token。執行 sudo schedule-go-secrets set TELEGRAM_BOT_TOKEN，或把 TELEGRAM_CHAT_ID 清空"
+else
+  [ ! -f $SECRETS/TELEGRAM_BOT_TOKEN ] || die "有 Telegram token 但 .env 沒有 TELEGRAM_CHAT_ID。補上它，或執行 sudo schedule-go-secrets rm TELEGRAM_BOT_TOKEN"
+  echo "** 沒有設定 Telegram，不會有任何通知"
+fi
+
+# 每日比對：四個都有才啟用，都沒有就先跳過，只設一半多半是漏了
+audit=0
+if [ -n "$(envval AUDIT_POSTGRES_USER)" ]; then audit=$((audit + 1)); fi
+if [ -n "$(envval AUDIT_TELEGRAM_CHAT_ID)" ]; then audit=$((audit + 1)); fi
+if [ -f $SECRETS/AUDIT_POSTGRES_PASSWORD ]; then audit=$((audit + 1)); fi
+if [ -f $SECRETS/AUDIT_TELEGRAM_BOT_TOKEN ]; then audit=$((audit + 1)); fi
+case $audit in
+  0 | 4) ;;
+  *) die "每日比對只設了一半：.env 要有 AUDIT_POSTGRES_USER、AUDIT_TELEGRAM_CHAT_ID，密碼用 sudo schedule-go-secrets init-audit 設定" ;;
+esac
+
+if ! id $APPUSER >/dev/null 2>&1; then
+  useradd --system --user-group --no-create-home --home-dir /nonexistent --shell "$(command -v nologin || echo /bin/false)" $APPUSER
+fi
 
 [ -f $APP/server ] && cp -f $APP/server $APP/server.prev   # 留舊版供手動回滾
-install -m 755 $SRC/server $SRC/migrate $SRC/admin $APP/
-rm -rf $APP/web && mkdir -p $APP/web && cp -r $SRC/web-dist $APP/web/dist
-chown -R $APPUSER: $APP
-chmod 600 $APP/.env
+install -m 755 "$SRC/server" "$SRC/migrate" "$SRC/admin" "$SRC/audit" $APP/
+rm -rf $APP/web && mkdir -p $APP/web && cp -r "$SRC/web-dist" $APP/web/dist
+# 程式與設定歸 root，服務只能讀；只有 logs/ 歸服務
+mkdir -p $APP/logs
+chown -R root:root $APP
+chmod 755 $APP
+chmod -R u=rwX,go=rX $APP/web
+chown -R $APPUSER:$APPUSER $APP/logs
+chmod 750 $APP/logs
+chown root:$APPUSER $ENVFILE
+chmod 640 $ENVFILE
 
-sed "s/__USER__/$APPUSER/" $SRC/schedule-go.service >/etc/systemd/system/schedule-go.service
-install -m 644 $SRC/journald@schedule-go.conf /etc/systemd/journald@schedule-go.conf
+for u in schedule-go.service schedule-go-audit.service schedule-go-audit.timer; do
+  install -m 644 "$SRC/$u" /etc/systemd/system/$u
+done
+install -m 644 "$SRC/journald@schedule-go.conf" /etc/systemd/journald@schedule-go.conf
 systemctl daemon-reload
 systemctl enable schedule-go >/dev/null
 
 echo "==> migrate"
-(cd $APP && sudo -u $APPUSER ./migrate)
+/usr/local/sbin/schedule-go-run migrate
 
 echo "==> 重啟服務"
 systemctl restart schedule-go
 
-PORT=$(grep -E '^SERVER_PORT=' $APP/.env | cut -d= -f2 | tr -d '"[:space:]')
+if [ $audit = 4 ]; then
+  systemctl enable --now schedule-go-audit.timer
+  echo "==> 每日比對已啟用。現在就跑一次：sudo systemctl start schedule-go-audit"
+else
+  echo "** 還沒設定每日比對，DB 被改不會有人知道（設定方式見 README「每日比對」）"
+fi
+
+PORT=$(envval SERVER_PORT)
 for _ in $(seq 15); do
   curl -fsS "localhost:$PORT/healthz" >/dev/null 2>&1 && { echo "==> 部署成功 (healthz OK)"; exit 0; }
   sleep 1
