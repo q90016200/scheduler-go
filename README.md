@@ -8,7 +8,8 @@ schdule-go/
 │   └── migrate/            # 資料庫遷移工具 (go run cmd/migrate/migrate.go)
 │       └── migrate.go
 ├── config/                 # 配置檔案和初始化
-│   └── config.go
+│   ├── config.go
+│   └── audit.go            # 每日比對的設定
 ├── deploy/                 # VM 部署：systemd 設定、remote.sh、密碼工具 schedule-go-secrets、audit-role.sql
 ├── docker/                 # 本地開發用 docker-compose（postgres）
 │   ├── docker-compose.yaml
@@ -23,7 +24,7 @@ schdule-go/
 │   │   ├── user_controller.go           # 使用者管理控制器
 │   │   ├── task_controller.go           # 任務與群組管理控制器
 │   │   ├── task_execution_log_controller.go # 任務執行紀錄與（全站/單一任務）儀表板控制器
-│   │   └── notify_controller.go         # 回報通知管道是否已在 .env 設定（不回傳憑證本身）
+│   │   └── notify_controller.go         # 回報通知管道是否已設定（不回傳憑證本身）
 │   ├── models/             # 資料結構和資料庫模型
 │   │   ├── user.go
 │   │   ├── task.go                # 任務、群組模型
@@ -174,7 +175,7 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 - 你的電腦（執行 `deploy.sh` 的那台）要有 Go（版本見 `go.mod`）、Node.js 22 以上（含 npm）、`rsync`、`ssh`，因為程式是在這裡編好才傳過去。
 - VM 的 systemd 要 250 以上（Ubuntu 24.04+、Debian 12+、RHEL 9+；Ubuntu 22.04 是 249，不能用；用 `systemctl --version` 看），要有 `rsync`、`curl`。
 - ssh 使用者要有 sudo 權限。
-- VM 上要先有 `/opt/schedule-go/.env`（腳本不會傳它；設定值參考上面「部署前請調整 `.env`」，`POSTGRES_HOST` 直接填 VM 連得到的位址）。**密碼不要放進去**，有 `APP_SECRET`、`POSTGRES_PASSWORD`、`TELEGRAM_BOT_TOKEN` 的值部署會停下來。
+- VM 上要先有 `/opt/schedule-go/.env`（腳本不會傳它；設定值參考上面「部署前請調整 `.env`」，`POSTGRES_HOST` 直接填 VM 連得到的位址）。**密碼不要放進去**，有 `APP_SECRET`、`POSTGRES_PASSWORD`、`TELEGRAM_BOT_TOKEN`、`AUDIT_POSTGRES_PASSWORD`、`AUDIT_TELEGRAM_BOT_TOKEN` 的值部署會停下來。
 
 最少要有：
 
@@ -188,6 +189,8 @@ POSTGRES_DATABASE=
 TELEGRAM_CHAT_ID=
 ```
 
+沒有 HTTPS（用 `http://` 連）要再加 `COOKIE_SECURE=false`，不然會登入不了。
+
 **第一次部署會請你輸入密碼**（畫面不顯示）：
 
 | 名稱 | 可以留空嗎 |
@@ -196,7 +199,7 @@ TELEGRAM_CHAT_ID=
 | `APP_SECRET` | 按 Enter 自動產生。**產生後用 `sudo schedule-go-secrets show APP_SECRET` 抄一份到密碼 app**，弄丟的話所有人的 2FA 都要重綁。DB 已經有人在用時要貼舊的那個 |
 | `TELEGRAM_BOT_TOKEN` | 可以，但不會有任何通知；要和 `.env` 的 `TELEGRAM_CHAT_ID` 一起填或一起空，只填一半部署會停、服務不啟動 |
 
-密碼用 `systemd-creds` 加密存在 `/etc/schedule-go/secrets/`，服務啟動時 systemd 才解密給它。加密金鑰在同一台主機（`/var/lib/systemd/credential.secret`，只有 root 能讀），所以擋得住一般帳號、單獨外流的設定檔，**擋不住 root 或整顆硬碟被拿走**。
+密碼用 `systemd-creds` 加密存在 `/etc/schedule-go/secrets/`，服務啟動時 systemd 才解密給它。加密金鑰在同一台主機（`/var/lib/systemd/credential.secret`，只有 root 能讀），所以擋得住一般帳號、單獨外流的設定檔，**擋不住 root 或整顆硬碟被拿走**。換一台 VM 時這些檔案搬過去也解不開，要重新輸入，`APP_SECRET` 貼原本那個。
 
 ```bash
 sudo schedule-go-secrets list                    # 哪些設定了（不顯示內容）
@@ -209,6 +212,13 @@ sudo schedule-go-secrets rm TELEGRAM_BOT_TOKEN   # 刪除
 **腳本做的事**（`deploy.sh` 在本機、`deploy/remote.sh` 在 VM）：編前端與 `server`/`migrate`/`admin`/`audit` → rsync 到 VM → 檢查 systemd 版本、`.env` 與密碼（有問題就停，不動正在跑的版本）→ 安裝到 `/opt/schedule-go`（舊的 `server` 備份為 `server.prev`）→ 安裝 systemd 與 journal 設定（`deploy/`）→ 跑 `./migrate` → 重啟 → 等 `/healthz` 通過。migrate 失敗會中止，舊版繼續跑；沒有自動回滾，要回滾就把 `server.prev` 換回 `server` 再 `systemctl restart schedule-go`。
 
 **第一次上線**建管理員：`sudo schedule-go-run admin create --admin alice`。VM 上的 `admin`、`migrate` 都要用 `sudo schedule-go-run` 執行，直接跑會讀不到密碼。接著照上面的「上線後第一件事」到「允許目標」加目標。
+
+其他指令（本文件其他地方寫的 `./admin …`，在 VM 上都這樣打）：
+
+```bash
+sudo schedule-go-run admin invite [--admin] bob   # 產生邀請連結
+sudo schedule-go-run admin reset-mfa bob          # 手機掉了：清掉 2FA、備用碼、passkey 與所有登入
+```
 
 **Log**：
 - `logs/app.log` 程式自己輪替（每檔 10MB、留 5 份、10 天）。
@@ -234,7 +244,7 @@ sudo systemctl disable --now schedule-go    # 停止，重開機也不啟動（�
 
 設定（第一次部署完、表都建好之後做）：
 
-1. 建唯讀 DB 帳號：用 DB 管理員執行 `deploy/audit-role.sql`，再於 `psql` 打 `\password schedule_go_audit` 設密碼。
+1. 建唯讀 DB 帳號。在有這個 repo、連得到 DB 的電腦上（檔案不會留在 VM），用 DB 管理員執行 `psql -h <DB主機> -U postgres -d <資料庫> -f deploy/audit-role.sql`，再進 `psql` 打 `\password schedule_go_audit` 設密碼。
 2. VM 的 `/opt/schedule-go/.env` 加上 `AUDIT_POSTGRES_USER=schedule_go_audit`。
 3. `sudo schedule-go-secrets init-audit`：輸入 DB 密碼；bot token 按 Enter 就共用主服務的 bot 與聊天室（送到安全通知的 topic）。
 4. 再跑一次 `./deploy.sh`，它會啟用排程。DB 帳號與密碼只設一個，或完全沒有 Telegram 時，部署會停。
@@ -249,10 +259,12 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 ```
 
 - 平常 `systemctl status schedule-go-audit` 顯示 `inactive` 是正常的。
-- 收到變動時，跟平常的「安全通知」對：那邊沒有的，就是有人直接改 DB（或用了 `./admin`）。
+- 收到變動時，跟平常的「安全通知」對：那邊沒有的就要問清楚是誰做的。正常但不會有安全通知的操作：停用／啟用或刪除帳號、取消管理員權限、刪除 passkey、第一次綁定 2FA、用 `admin` 指令做的事。其餘的就是有人直接改 DB。
 - 快照在 `/var/lib/schedule-go-audit/snapshot.json`，只有 root 能讀。帳號名稱、狀態、排程這類欄位存原值，其餘（密碼、headers、endpoint、payload 等）只存 SHA-256。
 - 平常就會自己變的欄位不比（登入時間、連續失敗次數、`updated_at`、passkey 計數器等）。升級版本新增欄位時會通知一行「多了欄位」。
 - 發送成功才換新快照。送不出去或 DB 連不上時每 5 分鐘重試，最多跑 3 次。
+
+只有 VM 部署有每日比對，Docker 部署沒有。
 
 **擋不住的**：root 被拿走；服務被駭後密碼被讀走；直接塞假的 `sessions`；在兩次比對之間改了又改回去。
 
