@@ -7,12 +7,11 @@ StartLimitIntervalSec=1h
 StartLimitBurst=3
 
 [Service]
-# root 跑，快照只有 root 能讀寫，服務帳號碰不到
+# root 跑，快照只有 root 能讀寫，服務帳號碰不到。密碼由 schedule-go-secrets 產生的
+# schedule-go-audit.service.d/credentials.conf 載入
 Type=oneshot
 WorkingDirectory=/opt/schedule-go
 ExecStart=/opt/schedule-go/audit
-LoadCredentialEncrypted=AUDIT_POSTGRES_PASSWORD:/etc/schedule-go/secrets/AUDIT_POSTGRES_PASSWORD
-LoadCredentialEncrypted=AUDIT_TELEGRAM_BOT_TOKEN:/etc/schedule-go/secrets/AUDIT_TELEGRAM_BOT_TOKEN
 StateDirectory=schedule-go-audit
 StateDirectoryMode=0700
 UMask=0077

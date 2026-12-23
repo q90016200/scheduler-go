@@ -33,16 +33,17 @@ else
   echo "** 沒有設定 Telegram，不會有任何通知"
 fi
 
-# 每日比對：四個都有才啟用，都沒有就先跳過，只設一半多半是漏了
+# 每日比對：DB 帳號與密碼都有才啟用，都沒有就先跳過，只設一半多半是漏了
 audit=0
 if [ -n "$(envval AUDIT_POSTGRES_USER)" ]; then audit=$((audit + 1)); fi
-if [ -n "$(envval AUDIT_TELEGRAM_CHAT_ID)" ]; then audit=$((audit + 1)); fi
 if [ -f $SECRETS/AUDIT_POSTGRES_PASSWORD ]; then audit=$((audit + 1)); fi
-if [ -f $SECRETS/AUDIT_TELEGRAM_BOT_TOKEN ]; then audit=$((audit + 1)); fi
-case $audit in
-  0 | 4) ;;
-  *) die "每日比對只設了一半：.env 要有 AUDIT_POSTGRES_USER、AUDIT_TELEGRAM_CHAT_ID，密碼用 sudo schedule-go-secrets init-audit 設定" ;;
-esac
+[ $audit != 1 ] || die "每日比對只設了一半：.env 要有 AUDIT_POSTGRES_USER，密碼用 sudo schedule-go-secrets init-audit 設定"
+if [ $audit = 2 ]; then
+  # bot 與聊天室沒另外設就共用主服務的，但總要有一組
+  { [ -f $SECRETS/AUDIT_TELEGRAM_BOT_TOKEN ] || [ -f $SECRETS/TELEGRAM_BOT_TOKEN ]; } &&
+    [ -n "$(envval AUDIT_TELEGRAM_CHAT_ID)$(envval TELEGRAM_CHAT_ID)" ] ||
+    die "每日比對要靠 Telegram 通知，請先設定 TELEGRAM_BOT_TOKEN 與 TELEGRAM_CHAT_ID"
+fi
 
 if ! id $APPUSER >/dev/null 2>&1; then
   useradd --system --user-group --no-create-home --home-dir /nonexistent --shell "$(command -v nologin || echo /bin/false)" $APPUSER
@@ -65,7 +66,7 @@ for u in schedule-go.service schedule-go-audit.service schedule-go-audit.timer; 
   install -m 644 "$SRC/$u" /etc/systemd/system/$u
 done
 install -m 644 "$SRC/journald@schedule-go.conf" /etc/systemd/journald@schedule-go.conf
-systemctl daemon-reload
+/usr/local/sbin/schedule-go-secrets sync   # 內含 daemon-reload
 systemctl enable schedule-go >/dev/null
 
 echo "==> migrate"
@@ -74,7 +75,7 @@ echo "==> migrate"
 echo "==> 重啟服務"
 systemctl restart schedule-go
 
-if [ $audit = 4 ]; then
+if [ $audit = 2 ]; then
   systemctl enable --now schedule-go-audit.timer
   echo "==> 每日比對已啟用。現在就跑一次：sudo systemctl start schedule-go-audit"
 else

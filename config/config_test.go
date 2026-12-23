@@ -30,3 +30,27 @@ func TestReadSourcesCredentials(t *testing.T) {
 		t.Errorf("APP_SECRET = %q", got)
 	}
 }
+
+// 每日比對沒另外設 bot／聊天室就共用主服務的（含安全 topic）；有設就用自己的，不帶主服務的 topic
+func TestLoadAuditConfigTelegramFallback(t *testing.T) {
+	viper.Reset()
+	defer viper.Reset()
+	t.Chdir(t.TempDir())
+	for k, v := range map[string]string{
+		"POSTGRES_HOST": "h", "POSTGRES_PORT": "1", "POSTGRES_DATABASE": "d",
+		"AUDIT_POSTGRES_USER": "u", "AUDIT_POSTGRES_PASSWORD": "p",
+		"TELEGRAM_BOT_TOKEN": "main", "TELEGRAM_CHAT_ID": "1", "TELEGRAM_SECURITY_TOPIC_ID": "7",
+	} {
+		t.Setenv(k, v)
+	}
+	c, err := LoadAuditConfig()
+	if err != nil || c.BotToken != "main" || c.ChatID != "1" || c.TopicID != "7" {
+		t.Errorf("共用: %+v, %v", c, err)
+	}
+	t.Setenv("AUDIT_TELEGRAM_BOT_TOKEN", "own")
+	t.Setenv("AUDIT_TELEGRAM_CHAT_ID", "2")
+	c, err = LoadAuditConfig()
+	if err != nil || c.BotToken != "own" || c.ChatID != "2" || c.TopicID != "" {
+		t.Errorf("分開: %+v, %v", c, err)
+	}
+}

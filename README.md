@@ -235,11 +235,12 @@ sudo systemctl disable --now schedule-go    # 停止，重開機也不啟動（�
 設定（第一次部署完、表都建好之後做）：
 
 1. 建唯讀 DB 帳號：用 DB 管理員執行 `deploy/audit-role.sql`，再於 `psql` 打 `\password schedule_go_audit` 設密碼。
-2. 在 Telegram 開**第二隻 bot** 和**另一個聊天室**（都不能和主服務相同，否則服務被駭就能假冒「沒有變動」）。
-3. VM 的 `/opt/schedule-go/.env` 加上 `AUDIT_POSTGRES_USER=schedule_go_audit` 與 `AUDIT_TELEGRAM_CHAT_ID=…`。
-4. `sudo schedule-go-secrets init-audit`（輸入 DB 密碼與 bot token）。
-5. 再跑一次 `./deploy.sh`，它會啟用排程。四個設定只有一部分時部署會停。
-6. `sudo systemctl start schedule-go-audit` 馬上跑一次，建立基準。確認訊息裡的管理員名單正確。
+2. VM 的 `/opt/schedule-go/.env` 加上 `AUDIT_POSTGRES_USER=schedule_go_audit`。
+3. `sudo schedule-go-secrets init-audit`：輸入 DB 密碼；bot token 按 Enter 就共用主服務的 bot 與聊天室（送到安全通知的 topic）。
+4. 再跑一次 `./deploy.sh`，它會啟用排程。DB 帳號與密碼只設一個，或完全沒有 Telegram 時，部署會停。
+5. `sudo systemctl start schedule-go-audit` 馬上跑一次，建立基準。確認訊息裡的管理員名單正確。
+
+**共用 bot 的缺點**：直接改 DB 照樣抓得到；但如果是**服務本身**被駭，對方拿得到這隻 bot，能假冒「沒有變動」，也能刪掉真的警告。要擋這個，就另開一隻 bot 和另一個聊天室：`sudo schedule-go-secrets set AUDIT_TELEGRAM_BOT_TOKEN`，並在 `.env` 加 `AUDIT_TELEGRAM_CHAT_ID=…`。
 
 ```bash
 systemctl list-timers schedule-go-audit.timer                      # 下次什麼時候跑
@@ -274,7 +275,7 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 | `POSTGRES_SSLMODE` / `_MAX_OPEN_CONNS` / `_MAX_IDLE_CONNS` / `_CONN_MAX_LIFETIME_MINUTES` | 選填 | `disable` / `25` / `5` / `60` |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | 唯一的通知管道（任務失敗/恢復、安全事件都送到這個 chat）；兩個都留空 = 全部通知關閉（正式環境啟動時記一行警告），只填一個啟動失敗。token 在 VM 部署放 `schedule-go-secrets` | - |
 | `TELEGRAM_TASK_TOPIC_ID` / `TELEGRAM_SECURITY_TOPIC_ID` | 選填。群組開了「主題」時，任務通知、安全通知各送到哪個 topic（`message_thread_id`，topic 內訊息連結 `t.me/c/<群組>/<topic>/<訊息>` 中間的數字）；留空送到群組主畫面；不是正整數會在啟動時 `log.Fatalf` | - |
-| `AUDIT_POSTGRES_USER` / `AUDIT_TELEGRAM_CHAT_ID` | 每日比對用的唯讀 DB 帳號與聊天室（只有 VM 部署用），見「每日比對」 | - |
+| `AUDIT_POSTGRES_USER` / `AUDIT_TELEGRAM_CHAT_ID` | 每日比對用的唯讀 DB 帳號與聊天室（只有 VM 部署用；聊天室留空 = 共用 `TELEGRAM_CHAT_ID`），見「每日比對」 | - |
 
 ## API 端點
 

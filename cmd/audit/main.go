@@ -1,6 +1,6 @@
-// audit 每日比對：把會影響「誰能登入、任務打去哪」的 6 張表跟上次的快照比，結果送到獨立的 Telegram 聊天室。
+// audit 每日比對：把會影響「誰能登入、任務打去哪」的 6 張表跟上次的快照比，結果送到 Telegram。
 // 由 root 的 systemd timer 執行（deploy/schedule-go-audit.*），跑完就結束；沒變也會發，沒收到訊息就是有問題。
-// 刻意跟服務分開：服務被駭也關不掉它、碰不到快照、拿不到它的 bot token
+// 刻意跟服務分開：服務被駭也關不掉它、碰不到快照
 package main
 
 import (
@@ -72,7 +72,7 @@ func run(cfg config.AuditConfig) error {
 func send(cfg config.AuditConfig, text string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	return notify.SendTo(ctx, cfg.BotToken, cfg.ChatID, "", text+"\n時間："+time.Now().Format(timeFmt))
+	return notify.SendTo(ctx, cfg.BotToken, cfg.ChatID, cfg.TopicID, text+"\n時間："+time.Now().Format(timeFmt))
 }
 
 // stateDir systemd 的 StateDirectory=（/var/lib/schedule-go-audit）
