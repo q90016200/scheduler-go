@@ -94,9 +94,9 @@ type AcceptInviteReq struct {
 	Password string `json:"password" validate:"required,min=10,max=72"`
 }
 
-// UpdateUserReq Password 留空代表不更改密碼
+// UpdateUserReq Password 留空代表不更改密碼。
+// 沒有 user_name：它是登入帳號，任務的 created_by/updated_by 也存它，所以建立後不能改（請求帶了會被忽略）
 type UpdateUserReq struct {
-	UserName string `json:"user_name" validate:"required,max=20"`
 	Password string `json:"password" validate:"omitempty,min=10,max=72"`
 	Status   string `json:"status" validate:"omitempty,oneof=enabled disabled"`
 	IsAdmin  bool   `json:"is_admin"`

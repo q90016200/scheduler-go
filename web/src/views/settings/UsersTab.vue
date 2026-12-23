@@ -119,7 +119,7 @@ async function handleStatusChange(user: User, status: Status) {
   }
 }
 
-// 重設密碼：只送新密碼，其餘欄位帶原值（後端 PUT 是整筆更新），成功後對方所有裝置登出
+// 重設密碼：送新密碼，狀態與角色帶原值（後端 PUT 是整筆更新），成功後對方所有裝置登出
 const pwVisible = ref(false)
 const pwUser = ref<User>()
 const pwForm = reactive({ password: '', confirm: '' })
@@ -137,7 +137,7 @@ async function handleResetPassword() {
   if (!u || pwError()) return
   pwSaving.value = true
   try {
-    await updateUser(u.id, { user_name: u.user_name, status: u.status, is_admin: u.is_admin, password: pwForm.password })
+    await updateUser(u.id, { status: u.status, is_admin: u.is_admin, password: pwForm.password })
     ElMessage.success('已重設密碼，該使用者所有裝置已登出')
     pwVisible.value = false
   } catch (err) {

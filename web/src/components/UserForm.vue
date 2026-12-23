@@ -37,7 +37,8 @@ defineExpose({ handleSubmit })
 <template>
   <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
     <el-form-item label="使用者名稱" prop="user_name">
-      <el-input v-model="form.user_name" />
+      <el-input v-model="form.user_name" maxlength="20" :disabled="!!initial" />
+      <span v-if="initial" class="muted">這是登入帳號，建立後不能改</span>
     </el-form-item>
     <el-form-item v-if="!initial" label="密碼" prop="password">
       <el-input v-model="form.password" type="password" show-password />

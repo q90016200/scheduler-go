@@ -6,7 +6,7 @@ export const listUsers = (params?: { name?: string; limit?: number; offset?: num
 
 export const createUser = (payload: UserWriteDTO) => http.post<unknown, User>('/users/', payload)
 
-export const updateUser = (id: string, payload: UserWriteDTO) => http.put<unknown, User>(`/users/${id}`, payload)
+export const updateUser = (id: string, payload: Omit<UserWriteDTO, 'user_name'>) => http.put<unknown, User>(`/users/${id}`, payload)
 
 export const updateUserStatus = (id: string, status: Status) => http.patch<unknown, User>(`/users/${id}/status`, { status })
 

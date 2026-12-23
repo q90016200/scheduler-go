@@ -242,7 +242,7 @@ curl localhost:8080/healthz
 - `GET /:id/run/:batch_id`（查詢立即執行批次進度：回 `{batch_id, running, logs}`；`running` 為 `false` 時 `logs` 保證已完整；不存在的 batch_id 回 `running=false`、`logs=[]`）
 - `DELETE /:id/run`（取消該任務進行中的批次，立刻中斷正在進行的呼叫與剩餘重試；中斷的那筆記為失敗、錯誤訊息帶 `context canceled`；沒有進行中的批次回 404）
 - `GET /:id/stats`（近 30 天成功率 `success_rate_30d`、平均耗時 `avg_duration_ms_30d`（沒有毫秒耗時資料時為 `null`）、最近 10 次失敗數 `recent_fail_count`；只採計排程觸發的最終結果，即時 SQL 聚合）
-- `created_by`/`updated_by` 由伺服器依登入者填使用者名稱（請求帶的 `user_id` 會被忽略）。任務名稱最多 100 字、群組名稱最多 50 字。HTTP 任務的回應本文超過 10 MiB 記為失敗且不重試。
+- `created_by`/`updated_by` 由伺服器依登入者填使用者名稱（請求帶的 `user_id` 會被忽略）。使用者名稱是登入帳號，建立後不能改（`PUT /api/users/:id` 帶的 `user_name` 會被忽略）。任務名稱最多 100 字、群組名稱最多 50 字。HTTP 任務的回應本文超過 10 MiB 記為失敗且不重試。
 - 建立/更新時 `type` 限定 `http`/`rpc`、`schedule` 必須是合法的標準 cron 表達式，兩者驗證失敗會在寫入資料庫前被擋下（回 400），不會留下無法排程的孤兒資料。
 - 任務新增以下欄位（皆選填，有預設值）：
   - `retry_count`（0-5，失敗時額外重試次數）、`retry_delay_ms`（0-30000，每次重試間隔毫秒，固定值不做指數退避）

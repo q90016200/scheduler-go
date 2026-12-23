@@ -77,7 +77,6 @@ func (s *UserService) UpdateUser(id string, input models.UpdateUserReq) (*models
 			return err
 		}
 		killSessions := false
-		user.UserName = input.UserName
 		if input.Status != "" && input.Status != user.Status {
 			user.Status = input.Status
 			killSessions = input.Status == models.STATUS_DISABLED

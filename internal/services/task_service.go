@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/scheduler"
@@ -223,6 +224,14 @@ func sameTarget(oldType, oldEndpoint, newType, newEndpoint string) bool {
 	return err1 == nil && err2 == nil && o.Scheme == n.Scheme && strings.EqualFold(o.Host, n.Host)
 }
 
+// groupErr tasks 唯一的外鍵是 group_id：違反外鍵 = 群組不存在（或剛被刪掉），是輸入問題，其餘錯誤原樣回傳
+func groupErr(err error) error {
+	if errors.Is(err, gorm.ErrForeignKeyViolated) {
+		return badInput{errors.New("群組不存在，請重新選擇")}
+	}
+	return err
+}
+
 func (s *TaskService) CreateTask(input models.CreateTaskReq, userName string) (*models.Task, error) {
 	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint); err != nil {
 		return nil, err
@@ -236,7 +245,7 @@ func (s *TaskService) CreateTask(input models.CreateTaskReq, userName string) (*
 	task.CreatedBy = userName
 
 	if err := s.db.Create(task).Error; err != nil {
-		return nil, err
+		return nil, groupErr(err)
 	}
 
 	// 依 DB 狀態同步排程（enabled 才會註冊）
@@ -285,7 +294,7 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq, userName
 	}
 	result := s.db.Model(&models.Task{}).Where("id = ?", id).Select(cols).Updates(task)
 	if result.Error != nil {
-		return nil, fmt.Errorf("task: %T, db.Updates err: %v", task, result.Error)
+		return nil, groupErr(result.Error)
 	}
 	if result.RowsAffected == 0 {
 		return nil, gorm.ErrRecordNotFound
@@ -481,12 +490,12 @@ func (s *TaskService) CreateTaskGroup(input models.CreateTaskGroupReq, userName 
 // 用單一 UPDATE ... RETURNING 而不是先 Find 再 Update：兩條敘述之間若有任務被別的請求改成
 // enabled，Find-then-Update 會漏抓到它（UPDATE 仍會把它一併停用，但不會出現在回傳清單裡，
 // 就永遠不會被 SyncTask 同步）。RETURNING 讓「哪些列被改」跟「改成什麼」在同一個敘述完成。
-func (s *TaskService) deactivateGroupTasksTx(tx *gorm.DB, groupID string) ([]models.Task, error) {
+func (s *TaskService) deactivateGroupTasksTx(tx *gorm.DB, groupID, userName string) ([]models.Task, error) {
 	var tasks []models.Task
 	err := tx.Model(&tasks).
 		Clauses(clause.Returning{Columns: []clause.Column{{Name: "id"}, {Name: "name"}}}).
 		Where("group_id = ? AND status = ?", groupID, models.STATUS_ENABLED).
-		Update("status", models.STATUS_DISABLED).Error
+		Updates(map[string]any{"status": models.STATUS_DISABLED, "updated_by": userName}).Error
 	if err != nil {
 		return nil, err
 	}
@@ -536,7 +545,7 @@ func (s *TaskService) UpdateTaskGroup(id string, input models.UpdateTaskGroupReq
 
 		// 群組停用時連動停用底下仍為 active 的任務；改回啟用不自動恢復子任務
 		if input.Status == models.STATUS_DISABLED {
-			tasks, err := s.deactivateGroupTasksTx(tx, id)
+			tasks, err := s.deactivateGroupTasksTx(tx, id, userName)
 			if err != nil {
 				return err
 			}
@@ -556,10 +565,10 @@ func (s *TaskService) UpdateTaskGroup(id string, input models.UpdateTaskGroupReq
 
 // DeleteTaskGroup 刪除群組前連動停用底下仍為 active 的任務並取消其排程，
 // 回傳被停用的任務清單供 API 回應提示使用者
-func (s *TaskService) DeleteTaskGroup(id string) ([]models.Task, error) {
+func (s *TaskService) DeleteTaskGroup(id, userName string) ([]models.Task, error) {
 	var deactivated []models.Task
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		tasks, err := s.deactivateGroupTasksTx(tx, id)
+		tasks, err := s.deactivateGroupTasksTx(tx, id, userName)
 		if err != nil {
 			return err
 		}

@@ -285,7 +285,7 @@ func (ctrl *TaskController) UpdateTaskGroupHandler(c *gin.Context) {
 
 // DeleteTaskGroupHandler 刪除任務群組
 func (ctrl *TaskController) DeleteTaskGroupHandler(c *gin.Context) {
-	deactivated, err := ctrl.services.TaskServices.DeleteTaskGroup(c.Param("id"))
+	deactivated, err := ctrl.services.TaskServices.DeleteTaskGroup(c.Param("id"), middleware.CurrentUser(c).UserName)
 	if err != nil {
 		failErr(c, err, "任務群組不存在", "刪除任務群組失敗")
 		return
