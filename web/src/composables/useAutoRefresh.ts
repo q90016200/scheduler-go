@@ -12,12 +12,21 @@ watch(autoRefreshEnabled, (enabled) => {
 export function useAutoRefresh(loadFn: () => unknown, intervalMs: number) {
   let timer: ReturnType<typeof setInterval> | undefined
 
+  // 分頁在背景時不刷新，切回來時立刻補一次
   function start() {
     clearInterval(timer)
-    if (autoRefreshEnabled.value) timer = setInterval(loadFn, intervalMs)
+    if (autoRefreshEnabled.value) timer = setInterval(() => document.hidden || loadFn(), intervalMs)
+  }
+
+  function onVisibilityChange() {
+    if (!document.hidden && autoRefreshEnabled.value) loadFn()
   }
 
   start()
   watch(autoRefreshEnabled, start)
-  onBeforeUnmount(() => clearInterval(timer))
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  onBeforeUnmount(() => {
+    clearInterval(timer)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  })
 }

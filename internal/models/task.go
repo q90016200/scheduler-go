@@ -54,16 +54,15 @@ type TaskGroup struct {
 }
 
 type CreateTaskReq struct {
-	GroupID             *string `json:"group_id"`
-	Name                string  `json:"name" validate:"required"`
+	GroupID             *string `json:"group_id" validate:"omitempty,max=20"`
+	Name                string  `json:"name" validate:"required,max=100"`
 	Description         string  `json:"description"`
 	Schedule            string  `json:"schedule" validate:"required,cron"`
 	Type                string  `json:"type" validate:"required,oneof=http rpc"`
 	EndPoint            string  `json:"endpoint" validate:"required"`
-	Method              string  `json:"method"`
+	Method              string  `json:"method" validate:"max=255"`
 	Payload             string  `json:"payload"`
 	Status              string  `json:"status" validate:"omitempty,oneof=enabled disabled"`
-	UserId              string  `json:"user_id"`
 	RetryCount          int     `json:"retry_count" validate:"omitempty,min=0,max=5"`
 	RetryDelayMs        int     `json:"retry_delay_ms" validate:"omitempty,min=0,max=30000"`
 	TimeoutSeconds      int     `json:"timeout_seconds" validate:"omitempty,min=1,max=120"`
@@ -76,10 +75,9 @@ type CreateTaskReq struct {
 type UpdateTaskReq = CreateTaskReq
 
 type CreateTaskGroupReq struct {
-	Name        string `json:"name" validate:"required"`
+	Name        string `json:"name" validate:"required,max=50"`
 	Description string `json:"description"`
 	Status      string `json:"status" validate:"omitempty,oneof=enabled disabled"`
-	UserId      string `json:"user_id"`
 }
 
 // UpdateTaskGroupReq 欄位與 CreateTaskGroupReq 完全相同，直接設為型別別名
@@ -88,7 +86,6 @@ type UpdateTaskGroupReq = CreateTaskGroupReq
 // UpdateTaskStatusReq 只切換任務啟用/停用狀態，不需送整包任務資料
 type UpdateTaskStatusReq struct {
 	Status string `json:"status" validate:"required,oneof=enabled disabled"`
-	UserId string `json:"user_id"`
 }
 
 // RunTaskRequest 立即執行任務的參數；Repeat/IntervalMs 為 0（未帶 body 或欄位省略）時

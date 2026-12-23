@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import ResultBar from '../../components/ResultBar.vue'
 import { previewCron } from '../../api/tasks'
 import { describeCron } from '../../utils/cron'
-import { formatTime } from '../../utils/time'
+import { formatMs, formatTime } from '../../utils/time'
 import type { Task, TaskStats } from '../../types'
 
 const props = defineProps<{ task: Task; stats?: TaskStats }>()
@@ -28,7 +28,7 @@ watch(
       </div>
       <div class="kpi">
         <span class="label">近 30 天平均耗時</span>
-        <span class="value">{{ Math.round(stats.avg_duration_ms_30d) }} ms</span>
+        <span class="value">{{ stats.avg_duration_ms_30d == null ? '-' : formatMs(stats.avg_duration_ms_30d) }}</span>
       </div>
       <div class="kpi" :class="{ alert: stats.recent_fail_count > 0 }">
         <span class="label">最近 10 次排程失敗</span>

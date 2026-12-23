@@ -10,7 +10,7 @@ import { listExecutionLogs } from '../api/executionLogs'
 import { listAllTaskGroups } from '../api/taskGroups'
 import { useAutoRefresh } from '../composables/useAutoRefresh'
 import { usePagedList } from '../composables/usePagedList'
-import { formatTime } from '../utils/time'
+import { formatDuration, formatTime } from '../utils/time'
 import type { ExecutionLog, ExecutionStatus, TaskGroup } from '../types'
 
 const props = defineProps<{ taskId?: string }>()
@@ -78,7 +78,6 @@ function pretty(raw?: string) {
     return raw
   }
 }
-const duration = (r: ExecutionLog) => (r.finished_at && r.started_at ? `${Math.max(0, r.finished_at - r.started_at)} s` : '-')
 const attemptText = computed(() => (r: ExecutionLog) => (filters.finalOnly ? `${r.attempt_number} 次` : `第 ${r.attempt_number} 次${r.is_final_attempt ? '' : '（重試中）'}`))
 const summary = (r: ExecutionLog) => (r.error_message || r.output || '').replace(/\s+/g, ' ')
 </script>
@@ -141,8 +140,8 @@ const summary = (r: ExecutionLog) => (r.error_message || r.output || '').replace
         <el-table-column label="開始時間" width="170">
           <template #default="{ row }"><span class="mono num">{{ formatTime(row.started_at) }}</span></template>
         </el-table-column>
-        <el-table-column label="耗時" width="80" align="right">
-          <template #default="{ row }"><span class="mono num">{{ duration(row) }}</span></template>
+        <el-table-column label="耗時" width="90" align="right">
+          <template #default="{ row }"><span class="mono num">{{ formatDuration(row) }}</span></template>
         </el-table-column>
         <el-table-column label="輸出 / 錯誤" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">{{ summary(row) }}</template>
@@ -159,7 +158,7 @@ const summary = (r: ExecutionLog) => (r.error_message || r.output || '').replace
       <template v-if="selected">
         <div class="toolbar" style="margin-bottom: 12px">
           <StatusTag :status="selected.status" />
-          <span class="mono muted">{{ formatTime(selected.started_at) }} · {{ duration(selected) }} · 第 {{ selected.attempt_number }} 次</span>
+          <span class="mono muted">{{ formatTime(selected.started_at) }} · {{ formatDuration(selected) }} · 第 {{ selected.attempt_number }} 次</span>
         </div>
         <h2>錯誤訊息</h2>
         <pre class="box">{{ selected.error_message || '(無)' }}</pre>

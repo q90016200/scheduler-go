@@ -26,6 +26,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to migrate database: %v", err)
 	}
+	if err := convertActorIDsToNames(db); err != nil {
+		log.Fatalf("Failed to convert created_by/updated_by: %v", err)
+	}
 	if err := dropNotifyChannelColumns(db); err != nil {
 		log.Fatalf("Failed to migrate notify columns: %v", err)
 	}
@@ -33,6 +36,20 @@ func main() {
 		log.Fatalf("Failed to drop obsolete indexes: %v", err)
 	}
 	fmt.Println("Database migrations completed.")
+}
+
+// convertActorIDsToNames 舊版把使用者 id 寫進 created_by/updated_by，改成使用者名稱。
+// 找不到對應使用者的值保持原樣；重跑沒有東西可改。用 Exec 下 SQL，不會動到 updated_at
+func convertActorIDsToNames(db *gorm.DB) error {
+	for _, table := range []string{"tasks", "task_groups"} {
+		for _, col := range []string{"created_by", "updated_by"} {
+			sql := fmt.Sprintf("UPDATE %[1]s t SET %[2]s = u.user_name FROM users u WHERE t.%[2]s = u.id", table, col)
+			if err := db.Exec(sql).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // dropNotifyChannelColumns 通知只剩 Telegram，拿掉每個任務的 notify_telegram/notify_slack 勾選，

@@ -13,7 +13,6 @@ import { describeCron } from '../utils/cron'
 import { formatTime } from '../utils/time'
 import { confirmRun } from '../utils/ui'
 import { deleteTask, listTasks, updateTaskStatus } from '../api/tasks'
-import { useAuthStore } from '../stores/auth'
 import { useRunsStore } from '../stores/runs'
 import { useAutoRefresh } from '../composables/useAutoRefresh'
 import { usePagedList } from '../composables/usePagedList'
@@ -21,7 +20,6 @@ import type { SortField, SortOrder, Status, Task } from '../types'
 
 const router = useRouter()
 const route = useRoute()
-const auth = useAuthStore()
 const runs = useRunsStore()
 const panel = ref<InstanceType<typeof TaskGroupPanel>>()
 const statusUpdatingIds = ref(new Set<string>())
@@ -88,7 +86,7 @@ const handleDelete = (task: Task) =>
 async function handleStatusChange(task: Task, status: Status) {
   statusUpdatingIds.value.add(task.id)
   try {
-    await updateTaskStatus(task.id, status, auth.user?.id ?? '')
+    await updateTaskStatus(task.id, status)
     ElMessage.success('狀態已更新')
     await load()
   } catch (err) {

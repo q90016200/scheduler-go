@@ -87,7 +87,7 @@ schdule-go/
 
    會自動建立/更新 `User`、`Session`、`UserTOTP`、`RecoveryCode`、`UserInvite`、`Passkey`、`AllowedTarget`、`Task`、`TaskGroup`、`TaskExecutionLog` 等表，schema 有異動時重跑即可。**每次更新版本都要先跑遷移再啟動**：缺表時伺服器會直接啟動失敗（例如 `relation "allowed_targets" does not exist`）。
 
-   **這一版的變更**：`task_execution_logs` 新增 `run_id` 欄位（一次觸發含重試共用，舊資料為空字串）並調整索引（新增 `(task_id, started_at)`、`batch_id` 改為 partial、刪除被取代的舊索引）。遷移是冪等的，重跑安全；但**資料量大時建索引（非 `CONCURRENTLY`）會鎖住該表寫入，請在離峰時段跑 migrate**，且必須先 migrate 再啟動新版（否則寫入執行紀錄會因缺 `run_id` 欄位失敗）。
+   **這一版的變更**：`task_execution_logs` 新增 `run_id` 欄位（一次觸發含重試共用，舊資料為空字串）並調整索引（新增 `(task_id, started_at)`、`batch_id` 改為 partial、刪除被取代的舊索引）。遷移是冪等的，重跑安全；但**資料量大時建索引（非 `CONCURRENTLY`）會鎖住該表寫入，請在離峰時段跑 migrate**，且必須先 migrate 再啟動新版（否則寫入執行紀錄會因缺 `run_id` 欄位失敗）。遷移也會新增 nullable 的 `duration_ms` 欄位（同樣需要先 migrate 再啟動），並把任務與群組舊資料的 `created_by`/`updated_by` 從使用者 id 改成使用者名稱。
 
    **建立第一個管理員**（系統沒有公開註冊，帳號只能由管理員或這個工具建立）：
 
@@ -236,12 +236,13 @@ curl localhost:8080/healthz
 **Task**（`/api/tasks`）：
 - `GET /`（清單，可用 `status`/`group_id`（`none` = 未分組）/`type`（`http`/`rpc`）/`name`（模糊比對）/`sort_field`/`sort_order`/`limit`/`offset`）；每筆多帶 `next_run_at`（unix 秒，只有已啟用且已排程的任務有值，否則 `null`）、`recent_results`（最近 10 次排程觸發的最終結果 `success`/`failed`，由舊到新，沒有紀錄為 `[]`）、`target_allowed`（不查 DNS 的快速判斷，`false` = 確定不在允許清單）
 - `GET /:id`、`POST /`、`PUT /:id`（整包更新，`name`/`schedule`/`type`/`endpoint` 皆為必填）、`DELETE /:id`
-- `PATCH /:id/status`（body 僅需 `{"status": "enabled"|"disabled", "user_id": "..."}`，只切換啟用狀態）
+- `PATCH /:id/status`（body 僅需 `{"status": "enabled"|"disabled"}`，只切換啟用狀態）
 - `POST /cron/preview`（body `{schedule}`，回 `{next: [...]}` 未來 5 次執行時間；表達式錯誤回 400；任務表單的排程預覽用）
 - `POST /:id/run`（立即執行，不受排程狀態影響；非同步，立刻回傳 `batch_id`）。body 可選 `{"repeat": 1-1000, "interval_ms": 100-60000}`，預設執行 1 次（每批可重複 1 到 1000 次）；同一任務同時只允許一批（重複觸發回 409），全站同時最多 10 批（超過回 429）。`GET /runs/active` 列出全站進行中的立即執行批次（任何登入者可看，`/executions` 頁頂端也會顯示）；立即執行不會與排程互斥，排程時間到會同時執行。中途某次失敗不會中斷剩下的次數；手動觸發不計入連續失敗門檻，不會誤發通知。
 - `GET /:id/run/:batch_id`（查詢立即執行批次進度：回 `{batch_id, running, logs}`；`running` 為 `false` 時 `logs` 保證已完整；不存在的 batch_id 回 `running=false`、`logs=[]`）
 - `DELETE /:id/run`（取消該任務進行中的批次，立刻中斷正在進行的呼叫與剩餘重試；中斷的那筆記為失敗、錯誤訊息帶 `context canceled`；沒有進行中的批次回 404）
-- `GET /:id/stats`（近 30 天成功率 `success_rate_30d`、平均耗時 `avg_duration_ms_30d`、最近 10 次失敗數 `recent_fail_count`；只採計排程觸發的最終結果，即時 SQL 聚合）
+- `GET /:id/stats`（近 30 天成功率 `success_rate_30d`、平均耗時 `avg_duration_ms_30d`（沒有毫秒耗時資料時為 `null`）、最近 10 次失敗數 `recent_fail_count`；只採計排程觸發的最終結果，即時 SQL 聚合）
+- `created_by`/`updated_by` 由伺服器依登入者填使用者名稱（請求帶的 `user_id` 會被忽略）。任務名稱最多 100 字、群組名稱最多 50 字。HTTP 任務的回應本文超過 10 MiB 記為失敗且不重試。
 - 建立/更新時 `type` 限定 `http`/`rpc`、`schedule` 必須是合法的標準 cron 表達式，兩者驗證失敗會在寫入資料庫前被擋下（回 400），不會留下無法排程的孤兒資料。
 - 任務新增以下欄位（皆選填，有預設值）：
   - `retry_count`（0-5，失敗時額外重試次數）、`retry_delay_ms`（0-30000，每次重試間隔毫秒，固定值不做指數退避）
@@ -255,6 +256,7 @@ curl localhost:8080/healthz
 **執行紀錄**（`/api/tasks/logs`）：`GET /`（可用 `task_id`/`task_name`/`group_id`/`source`（`cron`/`manual`）/`run_id`/`final_only=true`（只看每次觸發的最終結果）篩選，`limit`/`offset` 分頁，每筆帶 `task.name`/`task.group.name`）、`GET /:id`。刪除任務會連動刪除其紀錄。每筆紀錄的欄位：
 - `source`（`cron`/`manual`，區分是排程自動觸發還是立即執行手動觸發）
 - `batch_id`（立即執行的批次 id；排程觸發為空字串）、`run_id`（一次觸發含所有重試共用的 id，cron 與立即執行都有；升級前的舊資料為空字串）
+- `duration_ms`（該次嘗試耗時毫秒；升級前的舊資料為 `null`）
 - `attempt_number`（第幾次嘗試，從 1 開始）、`is_final_attempt`（是否為該次觸發（含重試）的最後一筆；有設重試的任務每次嘗試各存一筆，只有最後一筆為 `true`）
 
 **失敗重試與通知**：網路錯誤/逾時/HTTP 5xx 依 `retry_count`/`retry_delay_ms` 重試，HTTP 4xx 與格式錯誤不重試。只有排程觸發的最終結果會累計連續失敗次數（失敗 +1、成功清零）；剛好等於 `notify_fail_threshold` 時發一次 Telegram 失敗通知，之後靜音，恢復成功時再發一則恢復通知。通知失敗只記 log，不影響任務。

@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/q90016200/scheduler-go/internal/app"
+	"github.com/q90016200/scheduler-go/internal/middleware"
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/scheduler"
 	"github.com/q90016200/scheduler-go/internal/services"
@@ -72,7 +73,7 @@ func (ctrl *TaskController) CreateTaskHandler(c *gin.Context) {
 		req.Status = models.STATUS_DISABLED
 	}
 
-	task, err := ctrl.services.TaskServices.CreateTask(req)
+	task, err := ctrl.services.TaskServices.CreateTask(req, middleware.CurrentUser(c).UserName)
 	if errors.Is(err, services.ErrBadInput) {
 		response.Fail(c, http.StatusBadRequest, err.Error(), nil)
 		return
@@ -94,7 +95,7 @@ func (ctrl *TaskController) UpdateTaskHandler(c *gin.Context) {
 		return
 	}
 
-	task, err := ctrl.services.TaskServices.UpdateTask(c.Param("id"), req)
+	task, err := ctrl.services.TaskServices.UpdateTask(c.Param("id"), req, middleware.CurrentUser(c).UserName)
 	if errors.Is(err, services.ErrBadInput) {
 		response.Fail(c, http.StatusBadRequest, err.Error(), nil)
 		return
@@ -114,7 +115,7 @@ func (ctrl *TaskController) UpdateTaskStatusHandler(c *gin.Context) {
 		return
 	}
 
-	task, err := ctrl.services.TaskServices.UpdateTaskStatus(c.Param("id"), req.Status, req.UserId)
+	task, err := ctrl.services.TaskServices.UpdateTaskStatus(c.Param("id"), req.Status, middleware.CurrentUser(c).UserName)
 	if err != nil {
 		failErr(c, err, "任務不存在", "更新任務狀態失敗")
 		return
@@ -255,7 +256,7 @@ func (ctrl *TaskController) CreateTaskGroupHandler(c *gin.Context) {
 		req.Status = models.STATUS_DISABLED
 	}
 
-	task, err := ctrl.services.TaskServices.CreateTaskGroup(req)
+	task, err := ctrl.services.TaskServices.CreateTaskGroup(req, middleware.CurrentUser(c).UserName)
 	if err != nil {
 		failInternal(c, err, "建立任務群組失敗")
 		return
@@ -273,7 +274,7 @@ func (ctrl *TaskController) UpdateTaskGroupHandler(c *gin.Context) {
 		return
 	}
 
-	task, err := ctrl.services.TaskServices.UpdateTaskGroup(c.Param("id"), req)
+	task, err := ctrl.services.TaskServices.UpdateTaskGroup(c.Param("id"), req, middleware.CurrentUser(c).UserName)
 	if err != nil {
 		failErr(c, err, "任務群組不存在", "更新任務群組失敗")
 		return

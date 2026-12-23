@@ -6,14 +6,12 @@ import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import StatusSwitch from './StatusSwitch.vue'
 import { createTaskGroup, deleteTaskGroup, listAllTaskGroups, updateTaskGroup } from '../api/taskGroups'
 import { listTasks } from '../api/tasks'
-import { useAuthStore } from '../stores/auth'
 import type { Status, TaskGroup } from '../types'
 
 // '' = 全部、'none' = 未分組、其他 = 群組 id
 const selected = defineModel<string>({ required: true })
 const emit = defineEmits<{ changed: [] }>()
 
-const auth = useAuthStore()
 const groups = ref<TaskGroup[]>([])
 const totalCount = ref(0)
 const ungroupedCount = ref(0)
@@ -47,7 +45,7 @@ async function saveDialog() {
   if (!dlg.name.trim()) return
   busy.value = true
   try {
-    const base = { name: dlg.name.trim(), description: dlg.description, user_id: auth.user?.id ?? '' }
+    const base = { name: dlg.name.trim(), description: dlg.description }
     if (dlg.editing) {
       await updateTaskGroup(dlg.editing.id, { ...base, status: dlg.editing.status })
       ElMessage.success('群組已更新')
@@ -75,7 +73,7 @@ async function handleStatus(g: TaskGroup, status: Status) {
         await ElMessageBox.confirm(`將停用群組「${g.name}」下 ${enabled.total} 個啟用中任務，確定停用？`, '停用群組', { type: 'warning' })
       }
     }
-    await updateTaskGroup(g.id, { name: g.name, description: g.description, status, user_id: auth.user?.id ?? '' })
+    await updateTaskGroup(g.id, { name: g.name, description: g.description, status })
     ElMessage.success('狀態已更新')
     await reload()
     emit('changed')
@@ -145,7 +143,7 @@ async function handleDelete(g: TaskGroup) {
 
     <el-dialog v-model="dlg.visible" :title="dlg.editing ? '編輯群組' : '新群組'" width="420px" append-to-body>
       <el-form label-position="top" @submit.prevent="saveDialog">
-        <el-form-item label="名稱"><el-input v-model="dlg.name" /></el-form-item>
+        <el-form-item label="名稱"><el-input v-model="dlg.name" maxlength="50" /></el-form-item>
         <el-form-item label="描述"><el-input v-model="dlg.description" type="textarea" /></el-form-item>
       </el-form>
       <template #footer>

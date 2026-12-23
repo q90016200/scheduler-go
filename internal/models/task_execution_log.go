@@ -15,6 +15,8 @@ type TaskExecutionLog struct {
 	Status     string `json:"status" gorm:"column:status;size:10"` // 'success', 'failed'
 	StartedAt  int64  `json:"started_at" gorm:"column:started_at;index;index:idx_exec_logs_task_started,priority:2"`
 	FinishedAt int64  `json:"finished_at" gorm:"column:finished_at"`
+	// DurationMs 單次嘗試的實際耗時（單調時鐘，不含寫紀錄）；nullable 且沒有預設值，大表 ADD COLUMN 才是瞬間完成，舊資料維持 NULL
+	DurationMs *int64 `json:"duration_ms" gorm:"column:duration_ms"`
 	Output     string `json:"output" gorm:"column:output;type:jsonb"`
 	ErrMessage string `json:"error_message" gorm:"column:error_message"`
 	CreatedAt  int64  `json:"created_at" gorm:"column:created_at;autoCreateTime;<-:create;index;index:idx_exec_logs_stats,priority:3"`
@@ -35,9 +37,9 @@ const (
 // TaskStats 任務執行儀表板小面板；只採計 source=cron AND is_final_attempt=true 的紀錄，
 // 排除立即執行的手動測試與重試中間過程，避免統計失真
 type TaskStats struct {
-	SuccessRate30d   float64 `json:"success_rate_30d"`    // 近 30 天成功率（百分比），無資料時為 0
-	AvgDurationMs30d float64 `json:"avg_duration_ms_30d"` // 近 30 天平均耗時（毫秒）
-	RecentFailCount  int     `json:"recent_fail_count"`   // 最近 10 次中失敗幾次
+	SuccessRate30d   float64  `json:"success_rate_30d"`    // 近 30 天成功率（百分比），無資料時為 0
+	AvgDurationMs30d *float64 `json:"avg_duration_ms_30d"` // 近 30 天平均耗時（毫秒）；只計有 duration_ms 的紀錄，沒有則為 null
+	RecentFailCount  int      `json:"recent_fail_count"`   // 最近 10 次中失敗幾次
 }
 
 // DashboardFailingTask 全站儀表板「近 24 小時失敗 Top 5」的任務摘要列

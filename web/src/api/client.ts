@@ -30,7 +30,11 @@ const FIELD_LABELS: Record<string, string> = {
   code: '驗證碼',
   repeat: '重複次數',
   interval_ms: '呼叫間隔',
+  group_id: '群組',
 }
+
+// 這些是數值欄位；其他欄位的 min/max 指的是字串長度
+const NUMERIC_FIELDS = new Set(['retry_count', 'retry_delay_ms', 'timeout_seconds', 'notify_fail_threshold', 'repeat', 'interval_ms'])
 
 const TAG_MESSAGES: Record<string, (param: string) => string> = {
   required: () => '為必填',
@@ -47,7 +51,8 @@ function formatFieldError(e: ValidationFieldError): string {
   if (!e.field) return `請求格式錯誤：${e.error ?? ''}`
   const label = FIELD_LABELS[e.field] ?? e.field
   const tag = e.tag ?? ''
-  const msg = TAG_MESSAGES[tag]?.(e.param ?? '') ?? [tag, e.param].filter(Boolean).join(' ')
+  let msg = TAG_MESSAGES[tag]?.(e.param ?? '') ?? [tag, e.param].filter(Boolean).join(' ')
+  if ((tag === 'min' || tag === 'max') && !NUMERIC_FIELDS.has(e.field)) msg = `長度${msg} 個字`
   return `${label} ${msg}`
 }
 

@@ -18,8 +18,8 @@ export const createTask = (payload: TaskWriteDTO) => http.post<unknown, Task>('/
 
 export const updateTask = (id: string, payload: TaskWriteDTO) => http.put<unknown, Task>(`/tasks/${id}`, payload)
 
-export const updateTaskStatus = (id: string, status: Status, userId: string) =>
-  http.patch<unknown, Task>(`/tasks/${id}/status`, { status, user_id: userId })
+export const updateTaskStatus = (id: string, status: Status) =>
+  http.patch<unknown, Task>(`/tasks/${id}/status`, { status })
 
 export const deleteTask = (id: string) => http.delete<unknown, void>(`/tasks/${id}`)
 

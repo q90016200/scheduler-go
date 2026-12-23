@@ -138,7 +138,6 @@ export type TaskWriteDTO = {
   method: string
   payload: string
   status?: Status
-  user_id: string
   retry_count: number
   retry_delay_ms: number
   timeout_seconds: number
@@ -149,7 +148,7 @@ export type TaskWriteDTO = {
 
 export interface TaskStats {
   success_rate_30d: number
-  avg_duration_ms_30d: number
+  avg_duration_ms_30d: number | null
   recent_fail_count: number
 }
 
@@ -157,7 +156,6 @@ export type TaskGroupWriteDTO = {
   name: string
   description: string
   status?: Status
-  user_id: string
 }
 
 export type ExecutionSource = 'cron' | 'manual'
@@ -168,6 +166,7 @@ export interface ExecutionLog {
   status: ExecutionStatus
   started_at: number
   finished_at: number
+  duration_ms: number | null // 舊紀錄為 null
   output?: string
   error_message?: string
   created_at: number

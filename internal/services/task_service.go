@@ -168,7 +168,7 @@ func (s *TaskService) decorateNextRunAt(tasks []models.Task) {
 // taskFromReq 把 CreateTaskReq/UpdateTaskReq（同一型別）映射進 *models.Task，並套用
 // TimeoutSeconds/Headers 的預設值（欄位留空時 GORM 不會套用 column default，須在這裡補上）。
 // CreatedBy 只有 CreateTask 需要，由呼叫端在拿到回傳的 task 後自行補設。
-func taskFromReq(id string, input models.CreateTaskReq) *models.Task {
+func taskFromReq(id string, input models.CreateTaskReq, userName string) *models.Task {
 	task := &models.Task{
 		ID:                  id,
 		GroupID:             input.GroupID,
@@ -180,7 +180,7 @@ func taskFromReq(id string, input models.CreateTaskReq) *models.Task {
 		Method:              input.Method,
 		Payload:             input.Payload,
 		Status:              input.Status,
-		UpdatedBy:           input.UserId,
+		UpdatedBy:           userName,
 		RetryCount:          input.RetryCount,
 		RetryDelayMs:        input.RetryDelayMs,
 		TimeoutSeconds:      input.TimeoutSeconds,
@@ -223,7 +223,7 @@ func sameTarget(oldType, oldEndpoint, newType, newEndpoint string) bool {
 	return err1 == nil && err2 == nil && o.Scheme == n.Scheme && strings.EqualFold(o.Host, n.Host)
 }
 
-func (s *TaskService) CreateTask(input models.CreateTaskReq) (*models.Task, error) {
+func (s *TaskService) CreateTask(input models.CreateTaskReq, userName string) (*models.Task, error) {
 	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint); err != nil {
 		return nil, err
 	}
@@ -232,8 +232,8 @@ func (s *TaskService) CreateTask(input models.CreateTaskReq) (*models.Task, erro
 		return nil, badInput{err}
 	}
 	input.Headers = headers
-	task := taskFromReq(xid.New().String(), input)
-	task.CreatedBy = input.UserId
+	task := taskFromReq(xid.New().String(), input, userName)
+	task.CreatedBy = userName
 
 	if err := s.db.Create(task).Error; err != nil {
 		return nil, err
@@ -258,7 +258,7 @@ var taskUpdatableColumns = []string{
 	"notify_fail_threshold",
 }
 
-func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq) (*models.Task, error) {
+func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq, userName string) (*models.Task, error) {
 	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint); err != nil {
 		return nil, err
 	}
@@ -276,7 +276,7 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq) (*models
 		return nil, badInput{err}
 	}
 	input.Headers = headers
-	task := taskFromReq(id, input)
+	task := taskFromReq(id, input, userName)
 
 	// status 省略（空字串）時不更新該欄、沿用 DB 現值；否則 Select 會把 "" 寫進去，接著 SyncTask 取消排程
 	cols := taskUpdatableColumns
@@ -301,11 +301,11 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq) (*models
 
 // UpdateTaskStatus 只切換任務啟用/停用狀態並對應 register/unregister cron job，
 // 不需要像 UpdateTask 一樣送整包任務資料
-func (s *TaskService) UpdateTaskStatus(id, status, userId string) (*models.Task, error) {
+func (s *TaskService) UpdateTaskStatus(id, status, userName string) (*models.Task, error) {
 	// 單一 UPDATE ... RETURNING 取代先 First 再 Update 兩次往返；同時回傳真正的 updated_at
 	var task models.Task
 	result := s.db.Model(&task).Clauses(clause.Returning{}).Where("id = ?", id).
-		Updates(map[string]interface{}{"status": status, "updated_by": userId})
+		Updates(map[string]interface{}{"status": status, "updated_by": userName})
 	if result.Error != nil {
 		return nil, result.Error
 	}
@@ -459,14 +459,14 @@ func (s *TaskService) GetTaskGroup(id string) (*models.TaskGroup, error) {
 	return &group, err
 }
 
-func (s *TaskService) CreateTaskGroup(input models.CreateTaskGroupReq) (*models.TaskGroup, error) {
+func (s *TaskService) CreateTaskGroup(input models.CreateTaskGroupReq, userName string) (*models.TaskGroup, error) {
 	group := &models.TaskGroup{
 		ID:          xid.New().String(),
 		Name:        input.Name,
 		Description: input.Description,
 		Status:      input.Status,
-		CreatedBy:   input.UserId,
-		UpdatedBy:   input.UserId,
+		CreatedBy:   userName,
+		UpdatedBy:   userName,
 	}
 
 	if err := s.db.Create(group).Error; err != nil {
@@ -508,13 +508,13 @@ func (s *TaskService) syncTasks(ids []string) {
 	}
 }
 
-func (s *TaskService) UpdateTaskGroup(id string, input models.UpdateTaskGroupReq) (*models.TaskGroup, error) {
+func (s *TaskService) UpdateTaskGroup(id string, input models.UpdateTaskGroupReq, userName string) (*models.TaskGroup, error) {
 	group := &models.TaskGroup{
 		ID:          id,
 		Name:        input.Name,
 		Description: input.Description,
 		Status:      input.Status,
-		UpdatedBy:   input.UserId,
+		UpdatedBy:   userName,
 	}
 
 	var deactivated []models.Task

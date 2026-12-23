@@ -40,7 +40,6 @@ const form = reactive<TaskWriteDTO>({
   method: 'GET',
   payload: '',
   status: 'disabled',
-  user_id: auth.user?.id ?? '',
   retry_count: 0,
   retry_delay_ms: 0,
   timeout_seconds: 10,
@@ -221,7 +220,7 @@ const title = computed(() => (original.value ? `編輯任務：${original.value.
 
     <el-form v-if="loaded" ref="formRef" :model="form" :rules="rules" label-width="110px" class="form" @submit.prevent="handleSubmit">
       <el-card header="基本">
-        <el-form-item label="名稱" prop="name"><el-input v-model="form.name" /></el-form-item>
+        <el-form-item label="名稱" prop="name"><el-input v-model="form.name" maxlength="100" /></el-form-item>
         <el-form-item label="描述"><el-input v-model="form.description" type="textarea" /></el-form-item>
         <el-form-item label="群組">
           <el-select v-model="form.group_id" clearable placeholder="不選擇群組">

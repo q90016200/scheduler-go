@@ -308,16 +308,17 @@ func (cs *CronScheduler) runWithRetry(parentCtx context.Context, task *models.Ta
 	timeout := time.Duration(taskTimeoutSeconds(task)) * time.Second
 
 	for attempt := 1; attempt <= attempts; attempt++ {
-		startedAt := time.Now().Unix()
+		begin := time.Now()
 		ctx, cancel := context.WithTimeout(parentCtx, timeout)
 		status, output, errMsg, retryable := attemptFn(ctx)
+		durationMs := time.Since(begin).Milliseconds() // 單調時鐘；在寫 DB 之前量
 		cancel()
 
 		// parentCtx 已取消（取消批次或關機）：這次嘗試的失敗多半是被中止造成的，重試只會用已取消的 ctx 白跑，
 		// 所以直接把這次當最後一筆寫紀錄，讓每次 run 都有一筆 final，不論 RetryDelayMs 是否為 0
 		cancelled := parentCtx.Err() != nil
 		isFinal := attempt == attempts || !retryable || cancelled
-		logID := cs.logExecution(task.ID, startedAt, status, output, errMsg, source, batchID, runID, attempt, isFinal)
+		logID := cs.logExecution(task.ID, begin.Unix(), durationMs, status, output, errMsg, source, batchID, runID, attempt, isFinal)
 
 		if isFinal {
 			// 取消不是目標本身的失敗：被中止的失敗不計入連續失敗數，否則關機會誤累加並可能誤發通知；
@@ -410,6 +411,10 @@ func (cs *CronScheduler) doHTTPAttempt(ctx context.Context, task *models.Task, h
 		return models.EXEC_STATUS_FAILED, "", fmt.Sprintf("unsupported http method: %s", task.Method), false
 	}
 
+	// 回應超過上限：重試也是一樣大，不重試
+	if errors.Is(err, resty.ErrResponseBodyTooLarge) {
+		return models.EXEC_STATUS_FAILED, "", fmt.Sprintf("回應內容超過 %d MiB 上限", maxResponseBodyBytes>>20), false
+	}
 	if err != nil {
 		return models.EXEC_STATUS_FAILED, "", err.Error(), true
 	}
@@ -576,7 +581,7 @@ func (cs *CronScheduler) doRPCAttempt(ctx context.Context, task *models.Task, he
 // logExecution 寫入一筆任務執行紀錄，寫入失敗只記 log，不影響該 task 的 cron 排程本身
 // ponytail: 目前是同步寫入，若排程量大到 DB 寫入變瓶頸，再改成非同步/批次寫入
 // 回傳寫入的紀錄 id（未寫入時為空字串），供 runWithRetry 在重試等待中被取消時補標 final。
-func (cs *CronScheduler) logExecution(taskID string, startedAt int64, status, output, errMsg, source, batchID, runID string, attemptNumber int, isFinalAttempt bool) string {
+func (cs *CronScheduler) logExecution(taskID string, startedAt, durationMs int64, status, output, errMsg, source, batchID, runID string, attemptNumber int, isFinalAttempt bool) string {
 	if cs.db == nil {
 		return ""
 	}
@@ -586,6 +591,7 @@ func (cs *CronScheduler) logExecution(taskID string, startedAt int64, status, ou
 		Status:         status,
 		StartedAt:      startedAt,
 		FinishedAt:     time.Now().Unix(),
+		DurationMs:     &durationMs,
 		Output:         toJSONColumn(output),
 		ErrMessage:     toTextColumn(errMsg),
 		Source:         source,

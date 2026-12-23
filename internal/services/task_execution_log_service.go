@@ -110,10 +110,10 @@ func (s *TaskExecutionLogService) GetTaskStats(taskID string) (*models.TaskStats
 	// 成功率與平均耗時合成一次掃描（原本兩條查詢各掃一遍近 30 天的列）
 	var agg struct {
 		Total, Success int64
-		AvgMs          float64
+		AvgMs          *float64
 	}
 	if err := s.taskStatsQuery(taskID).Where("started_at >= ?", cutoff).
-		Select("COUNT(*) AS total, COUNT(*) FILTER (WHERE status = ?) AS success, COALESCE(AVG((finished_at - started_at) * 1000), 0) AS avg_ms", models.EXEC_STATUS_SUCCESS).
+		Select("COUNT(*) AS total, COUNT(*) FILTER (WHERE status = ?) AS success, AVG(duration_ms) AS avg_ms", models.EXEC_STATUS_SUCCESS).
 		Scan(&agg).Error; err != nil {
 		return nil, err
 	}

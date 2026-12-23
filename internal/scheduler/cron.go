@@ -66,6 +66,9 @@ func NewCronScheduler(db *gorm.DB) *CronScheduler {
 	}
 }
 
+// maxResponseBodyBytes HTTP 回應本文上限（resty 算的是解壓縮後的大小），超過就判定失敗，避免大回應吃光記憶體
+const maxResponseBodyBytes = 10 << 20
+
 // newSSRFGuardedRestyClient 建立一個只能連到允許目標的 resty client（見 internal/ssrf）。
 // 關掉 keep-alive：檢查發生在撥號時，沿用舊連線就不會再檢查，目標被移出清單後還能繼續連。
 // ponytail: 每次請求都重新連線（含 TLS 握手）；排程任務的量用不到連線池，量大時改成清單變動時關掉閒置連線
@@ -73,7 +76,7 @@ func newSSRFGuardedRestyClient() *resty.Client {
 	transport := &http.Transport{DialContext: ssrf.DialContext, DisableKeepAlives: true}
 	// 不在 client 上設 timeout：逾時由每次嘗試的 context（task.TimeoutSeconds）決定，
 	// 否則 http.Client.Timeout 會先截斷超過 10 秒的任務
-	return resty.New().SetTransport(transport)
+	return resty.New().SetTransport(transport).SetResponseBodyLimit(maxResponseBodyBytes)
 }
 
 // jobCount 持鎖回傳目前已註冊的 cron job 數量

@@ -7,7 +7,7 @@ import StatusTag from '../components/StatusTag.vue'
 import IconButton from '../components/IconButton.vue'
 import TaskName from '../components/TaskName.vue'
 import { getExecutionLog } from '../api/executionLogs'
-import { formatTime } from '../utils/time'
+import { formatDuration, formatTime } from '../utils/time'
 import type { ExecutionLog } from '../types'
 
 const props = defineProps<{ id: string }>()
@@ -45,6 +45,7 @@ onMounted(load)
       <el-descriptions-item label="來源 / 嘗試">{{ log.source === 'manual' ? '手動' : '排程' }} · 第 {{ log.attempt_number }} 次<span v-if="log.run_id" class="mono muted">　run {{ log.run_id }}</span></el-descriptions-item>
       <el-descriptions-item label="開始時間">{{ formatTime(log.started_at) }}</el-descriptions-item>
       <el-descriptions-item label="結束時間">{{ formatTime(log.finished_at) }}</el-descriptions-item>
+      <el-descriptions-item label="耗時" :span="2">{{ formatDuration(log) }}</el-descriptions-item>
       <el-descriptions-item label="輸出" :span="2">
         <pre>{{ log.output || '-' }}</pre>
       </el-descriptions-item>
