@@ -246,7 +246,7 @@ curl localhost:8080/healthz
 - 任務新增以下欄位（皆選填，有預設值）：
   - `retry_count`（0-5，失敗時額外重試次數）、`retry_delay_ms`（0-30000，每次重試間隔毫秒，固定值不做指數退避）
   - `timeout_seconds`（1-120，單次 HTTP/RPC 呼叫逾時秒數，預設 10）
-  - `headers`（自由 JSON 字串，如 `{"Authorization":"Bearer xxx"}`；http 任務轉成 request headers、rpc 任務轉成 gRPC metadata；DB 明文儲存。**API 回應裡的值一律遮成 `******`**（key 保留，執行紀錄帶出的任務也一樣）；修改時送回 `******` 代表沿用舊值，新建任務或新的 key 用 `******` 回 400）
+  - `headers`（自由 JSON 字串，如 `{"Authorization":"Bearer xxx"}`；http 任務轉成 request headers、rpc 任務轉成 gRPC metadata；DB 明文儲存。**API 回應裡的值一律遮成 `******`**（key 保留，執行紀錄帶出的任務也一樣）；修改時送回 `******` 代表沿用舊值（目標的類型、協定、主機或埠號有改時不能沿用，回 400），新建任務或新的 key 用 `******` 回 400。目標把 header 值原樣回傳時，執行紀錄與失敗通知裡會換成 `[已遮住:<header 名稱>]`，無法還原；少於 8 字元的值與 `Content-Type` 等一般 header 不遮，被編碼過的值抓不到）
   - `success_status_codes`（僅 http 任務；逗號分隔的狀態碼或類別，如 `200,201,2xx`，最多 100 字元。留空沿用預設：HTTP 400 以下視為成功。有設定時，符合者即成功（可把 `404` 之類設為成功）；不符合者失敗，其中 5xx 仍可重試、其餘不重試）
   - `notify_fail_threshold`（1-20，連續失敗達此次數發一次 Telegram 失敗通知，之後靜音，成功時再發一次恢復通知；0 表示不通知）
 

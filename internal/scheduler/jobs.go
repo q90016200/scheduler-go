@@ -158,10 +158,10 @@ func (cs *CronScheduler) runnerFor(task *models.Task, source, batchID string) (f
 	if !ok {
 		return nil, fmt.Errorf("unknown task type: %s", task.Type)
 	}
-	headers := cs.parseHeaders(task.Headers, task.ID)
+	run := redactedAttempt(attempt, cs.parseHeaders(task.Headers, task.ID))
 	return func(parentCtx context.Context) {
 		cs.runWithRetry(parentCtx, task, source, batchID, func(ctx context.Context) (string, string, string, bool) {
-			return attempt(cs, ctx, task, headers)
+			return run(cs, ctx, task)
 		})
 	}, nil
 }

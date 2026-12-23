@@ -263,7 +263,7 @@ const title = computed(() => (original.value ? `編輯任務：${original.value.
             <IconButton :icon="Delete" label="移除這個 Header" @click="headerRows.splice(index, 1)" />
           </div>
           <el-button :icon="Plus" @click="headerRows.push({ key: '', value: '' })">新增 Header</el-button>
-          <div v-if="id" class="field-hint">已存的值會顯示成 ******（不會傳到瀏覽器），不改就沿用原本的值。</div>
+          <div v-if="id" class="field-hint">已存的值會顯示成 ******（不會傳到瀏覽器），不改就沿用原本的值；目標換了主機、埠號或協定時要重新填。</div>
         </el-form-item>
       </el-card>
 

@@ -10,7 +10,9 @@ import (
 	"github.com/rs/xid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"net/url"
 	"slices"
+	"strings"
 )
 
 type TaskService struct {
@@ -208,6 +210,20 @@ func checkTaskTarget(ctx context.Context, taskType, endpoint string) error {
 	return nil
 }
 
+// sameTarget 新舊 endpoint 是否指向同一個目標：http 比對協定、主機、埠號（路徑可以不同），rpc 比對整個 endpoint。
+// 無法解析或寫法不同（例如補上 :443）一律當成不同，頂多要使用者重填 header
+func sameTarget(oldType, oldEndpoint, newType, newEndpoint string) bool {
+	if oldType != newType {
+		return false
+	}
+	if newType != "http" {
+		return oldEndpoint == newEndpoint
+	}
+	o, err1 := url.Parse(oldEndpoint)
+	n, err2 := url.Parse(newEndpoint)
+	return err1 == nil && err2 == nil && o.Scheme == n.Scheme && strings.EqualFold(o.Host, n.Host)
+}
+
 func (s *TaskService) CreateTask(input models.CreateTaskReq) (*models.Task, error) {
 	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint); err != nil {
 		return nil, err
@@ -249,8 +265,12 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq) (*models
 	}
 	// 回應裡的 headers 值是遮罩過的；送回遮罩值 = 沿用舊值
 	var old models.Task
-	if err := s.db.Select("headers").First(&old, "id = ?", id).Error; err != nil {
+	if err := s.db.Select("type", "endpoint", "headers").First(&old, "id = ?", id).Error; err != nil {
 		return nil, err
+	}
+	// 換了目標就不能沿用：否則不知道 token 的人也能把它轉送到自己的機器
+	if !sameTarget(old.Type, old.Endpoint, input.Type, input.EndPoint) {
+		old.Headers = ""
 	}
 	headers, err := models.RestoreHeaders(input.Headers, old.Headers)
 	if err != nil {
