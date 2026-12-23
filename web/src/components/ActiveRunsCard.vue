@@ -12,15 +12,16 @@ import type { ActiveRun } from '../types'
 const runs = useRunsStore()
 const list = ref<ActiveRun[]>([])
 
-async function load() {
+async function load(silent = false) {
   try {
     list.value = await getActiveRuns()
-  } catch {
-    /* 背景刷新失敗就沿用舊資料 */
+  } catch (err) {
+    // 背景刷新失敗就沿用舊資料
+    if (!silent) ElMessage.error((err as Error).message || '載入失敗')
   }
 }
-onMounted(load)
-useAutoRefresh(load, 5000)
+onMounted(() => load())
+useAutoRefresh(() => load(true), 5000)
 
 const cancel = (r: ActiveRun) =>
   confirmRun(

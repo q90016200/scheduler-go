@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { Back, Edit, VideoPlay } from '@element-plus/icons-vue'
 import StatusTag from '../components/StatusTag.vue'
 import IconButton from '../components/IconButton.vue'
@@ -18,19 +19,25 @@ const runs = useRunsStore()
 const task = ref<Task>()
 const stats = ref<TaskStats>()
 
-async function load() {
-  const [t, s] = await Promise.all([getTask(props.id), getTaskStats(props.id)])
-  task.value = t
-  stats.value = s
+async function load(silent = false) {
+  const id = props.id
+  try {
+    const [t, s] = await Promise.all([getTask(id), getTaskStats(id)])
+    if (id !== props.id) return // 已經切到別的任務，丟掉晚到的回應
+    task.value = t
+    stats.value = s
+  } catch (err) {
+    if (!silent && id === props.id) ElMessage.error((err as Error).message || '載入失敗')
+  }
 }
 
-onMounted(load)
+onMounted(() => load())
 // 切到別的任務時（路由重用實例）先清掉舊資料再抓
 watch(() => props.id, () => {
   task.value = undefined
   load()
 })
-useAutoRefresh(load, 30000)
+useAutoRefresh(() => load(true), 30000)
 
 const tab = computed(() => (route.name === 'task-logs' ? 'logs' : 'overview'))
 function onTab(name: string | number) {

@@ -10,8 +10,15 @@ export const listTaskGroups = (params?: {
   offset?: number
 }) => http.get<unknown, ListTaskGroupsResult>('/tasks/group/', { params })
 
-// 下拉選單需要「全部群組」，用大 limit 取代真正的全量 API；群組數量大到 1000 筆時再改成搜尋式下拉
-export const listAllTaskGroups = async () => (await listTaskGroups({ limit: 1000 })).groups
+// 下拉選單需要「全部群組」：後端 limit 上限 100（超過會退回 20），所以分頁抓到 total 為止；空頁就停，避免無限迴圈
+export const listAllTaskGroups = async () => {
+  const all: TaskGroup[] = []
+  for (;;) {
+    const { groups, total } = await listTaskGroups({ limit: 100, offset: all.length })
+    all.push(...groups)
+    if (!groups.length || all.length >= total) return all
+  }
+}
 
 export const createTaskGroup = (payload: TaskGroupWriteDTO) => http.post<unknown, TaskGroup>('/tasks/group', payload)
 

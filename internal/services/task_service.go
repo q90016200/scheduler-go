@@ -42,17 +42,18 @@ var listTaskGroupsSortableFields = map[string]bool{
 	"status":     true,
 }
 
-// orderBy 依白名單 allowed 決定排序字串：sortField 不在白名單時回傳 fallback（空字串代表呼叫端不套用排序，
-// 沿用查詢的預設順序），在白名單內則組出 "欄位 ASC/DESC"（sortOrder 為 "desc" 才是 DESC，其餘一律 ASC）
-func orderBy(allowed map[string]bool, sortField, sortOrder, fallback string) string {
-	if !allowed[sortField] {
-		return fallback
+// orderBy 組出分頁列表的 ORDER BY：sortField 在白名單 allowed 內就用它（sortOrder 為 "desc" 才是 DESC，其餘 ASC），
+// 否則用 fallbackField/fallbackDir。一律補上同方向的 id 當唯一的次排序鍵，否則同值的列（時間只到秒）
+// 在 LIMIT/OFFSET 分頁間會重複或漏掉。欄位帶 table 前綴，避免 JOIN 時 id 等欄位語意不明
+func orderBy(table string, allowed map[string]bool, sortField, sortOrder, fallbackField, fallbackDir string) string {
+	field, dir := fallbackField, fallbackDir
+	if allowed[sortField] {
+		field, dir = sortField, "ASC"
+		if sortOrder == "desc" {
+			dir = "DESC"
+		}
 	}
-	dir := "ASC"
-	if sortOrder == "desc" {
-		dir = "DESC"
-	}
-	return sortField + " " + dir
+	return fmt.Sprintf("%[1]s.%[2]s %[3]s, %[1]s.id %[3]s", table, field, dir)
 }
 
 // ListTasks 支持篩選、排序與分頁
@@ -82,9 +83,7 @@ func (s *TaskService) ListTasks(status, groupID, taskType, name, sortField, sort
 	}
 
 	// 排序條件
-	if order := orderBy(listTasksSortableFields, sortField, sortOrder, ""); order != "" {
-		query = query.Order(order)
-	}
+	query = query.Order(orderBy("tasks", listTasksSortableFields, sortField, sortOrder, "created_at", "DESC"))
 
 	// 查詢結果
 	err := query.Preload("Group").Limit(limit).Offset(offset).Find(&tasks).Error
@@ -423,9 +422,7 @@ func (s *TaskService) ListTaskGroups(status, name, sortField, sortOrder string, 
 		return nil, 0, err
 	}
 
-	if order := orderBy(listTaskGroupsSortableFields, sortField, sortOrder, ""); order != "" {
-		query = query.Order(order)
-	}
+	query = query.Order(orderBy("task_groups", listTaskGroupsSortableFields, sortField, sortOrder, "created_at", "DESC"))
 
 	if err := query.Limit(limit).Offset(offset).Find(&groups).Error; err != nil {
 		return nil, 0, err

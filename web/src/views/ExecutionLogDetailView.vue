@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { Back, Document } from '@element-plus/icons-vue'
 import StatusTag from '../components/StatusTag.vue'
 import IconButton from '../components/IconButton.vue'
@@ -14,7 +15,11 @@ const router = useRouter()
 const log = ref<ExecutionLog>()
 
 async function load() {
-  log.value = await getExecutionLog(props.id)
+  try {
+    log.value = await getExecutionLog(props.id)
+  } catch (err) {
+    ElMessage.error((err as Error).message || '載入失敗')
+  }
 }
 
 onMounted(load)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import TaskName from '../components/TaskName.vue'
 import { getDashboardStats } from '../api/dashboard'
 import { autoRefreshEnabled, useAutoRefresh } from '../composables/useAutoRefresh'
@@ -8,13 +9,17 @@ import type { DashboardStats } from '../types'
 const stats = ref<DashboardStats>()
 const updatedAt = ref<Date>()
 
-async function load() {
-  stats.value = await getDashboardStats()
-  updatedAt.value = new Date()
+async function load(silent = false) {
+  try {
+    stats.value = await getDashboardStats()
+    updatedAt.value = new Date()
+  } catch (err) {
+    if (!silent) ElMessage.error((err as Error).message || '載入失敗')
+  }
 }
 
-onMounted(load)
-useAutoRefresh(load, 30000)
+onMounted(() => load())
+useAutoRefresh(() => load(true), 30000)
 
 const maxFail = computed(() => Math.max(1, ...(stats.value?.top_failing_tasks_24h ?? []).map((t) => t.fail_count)))
 </script>

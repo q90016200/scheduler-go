@@ -6,8 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/go-resty/resty/v2"
 	"github.com/jhump/protoreflect/desc"
@@ -583,7 +587,7 @@ func (cs *CronScheduler) logExecution(taskID string, startedAt int64, status, ou
 		StartedAt:      startedAt,
 		FinishedAt:     time.Now().Unix(),
 		Output:         toJSONColumn(output),
-		ErrMessage:     errMsg,
+		ErrMessage:     toTextColumn(errMsg),
 		Source:         source,
 		BatchID:        batchID,
 		RunID:          runID,
@@ -610,8 +614,8 @@ func (cs *CronScheduler) markFinal(taskID, logID string) {
 // maxLogOutputLen 寫進 log 的回應內容長度上限，避免大回應灌爆 log 檔
 const maxLogOutputLen = 2000
 
-// toJSONColumn 確保寫進 output（Postgres jsonb 欄位）的內容一定是合法 JSON：
-// http 任務的回應本來就可能是 JSON，直接原樣存；不是合法 JSON（例如純文字/HTML）就包一層 {"raw": "..."}。
+// toJSONColumn 確保寫進 output（Postgres jsonb 欄位）的內容一定存得進去，否則整筆執行紀錄會 INSERT 失敗而遺失：
+// http 任務的回應本來就可能是 JSON，jsonb 收得下的就原樣存；其他（純文字/HTML、或 jsonb 會拒絕的 JSON）包一層 {"raw": "..."}。
 func toJSONColumn(output string) string {
 	if len(output) > maxLogOutputLen {
 		output = output[:maxLogOutputLen]
@@ -619,9 +623,51 @@ func toJSONColumn(output string) string {
 	if output == "" {
 		return "{}"
 	}
-	if json.Valid([]byte(output)) {
+	// 用 Unmarshal 而不是 json.Valid：超出 float64 的數字（1e1000000）jsonb 也會拒絕
+	if json.Unmarshal([]byte(output), new(any)) == nil && jsonbSafe(output) {
 		return output
 	}
-	wrapped, _ := json.Marshal(map[string]string{"raw": output})
+	// 包起來後原文裡的 \u0000 之類只是一般文字；真正的 NUL byte 與非法 UTF-8 則要先換掉
+	wrapped, _ := json.Marshal(map[string]string{"raw": toTextColumn(output)})
 	return string(wrapped)
+}
+
+// toTextColumn Postgres 的 text／jsonb 都不收 NUL 與非法 UTF-8，換成 U+FFFD
+func toTextColumn(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD")
+}
+
+// jsonbSafe 檢查「合法的 JSON」是否也過得了 jsonb：Go 放行但 jsonb 會拒絕的有
+// 非法 UTF-8、\u0000、不成對的 surrogate escape。s 必須是合法 JSON（escape 格式才保證完整）。
+// ponytail: 極小數（如 1e-20000）Go 當成 0、jsonb 會拒絕，沒檢查，真的遇到再加
+func jsonbSafe(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	hex := func(i int) rune {
+		n, _ := strconv.ParseUint(s[i:i+4], 16, 32)
+		return rune(n)
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			continue
+		}
+		i++ // 跳過被跳脫的字元，所以 \\u0000 不會誤判
+		if s[i] != 'u' {
+			continue
+		}
+		r := hex(i + 1)
+		i += 4
+		if r == 0 {
+			return false
+		}
+		if utf16.IsSurrogate(r) {
+			// 只接受「高位後面緊接低位」
+			if i+6 >= len(s) || s[i+1] != '\\' || s[i+2] != 'u' || utf16.DecodeRune(r, hex(i+3)) == utf8.RuneError {
+				return false
+			}
+			i += 6
+		}
+	}
+	return true
 }

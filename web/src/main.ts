@@ -9,6 +9,15 @@ import './composables/useTheme'
 import App from './App.vue'
 import router from './router'
 
+// 部署後舊分頁要的 chunk 已經不存在（404）：重新整理拿新版。
+// 每個版本（entry 檔名帶 hash）只重整一次，檔案真的壞掉也不會無限重整
+window.addEventListener('vite:preloadError', () => {
+  const key = 'preload-reload'
+  if (sessionStorage.getItem(key) === import.meta.url) return
+  sessionStorage.setItem(key, import.meta.url)
+  location.reload()
+})
+
 const app = createApp(App)
 app.use(createPinia())
 app.use(router)

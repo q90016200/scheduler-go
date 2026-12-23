@@ -62,11 +62,11 @@ func (s *TaskExecutionLogService) ListLogs(f LogFilter, sortField, sortOrder str
 		return nil, 0, err
 	}
 
-	fallback := "started_at DESC"
+	field, dir := "started_at", "DESC"
 	if f.RunID != "" { // 看某次觸發的重試過程：依嘗試順序
-		fallback = "attempt_number ASC"
+		field, dir = "attempt_number", "ASC"
 	}
-	order := orderBy(listExecutionLogsSortableFields, sortField, sortOrder, fallback)
+	order := orderBy("task_execution_logs", listExecutionLogsSortableFields, sortField, sortOrder, field, dir)
 	err := query.Preload("Task.Group").Order(order).Limit(limit).Offset(offset).Find(&logs).Error
 	return logs, total, err
 }

@@ -141,13 +141,16 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 	}
 
 	// 服務前端建置產物（web/dist），同源部署不需要額外 nginx
-	r.Static("/assets", "./web/dist/assets")
-	r.StaticFile("/favicon.ico", "./web/dist/favicon.ico")
+	r.GET("/assets/*filepath", serveAsset)
+	r.HEAD("/assets/*filepath", serveAsset)
+	r.StaticFile("/favicon.svg", "./web/dist/favicon.svg")
 	r.NoRoute(func(c *gin.Context) {
 		if strings.HasPrefix(c.Request.URL.Path, "/api") {
 			response.Fail(c, http.StatusNotFound, "not found", nil)
 			return
 		}
+		// index.html 指向帶 hash 的資產檔名，每次都要向伺服器確認，部署後才不會拿到舊版
+		c.Header("Cache-Control", "no-cache")
 		c.File("./web/dist/index.html")
 	})
 
