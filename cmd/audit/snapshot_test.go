@@ -107,3 +107,14 @@ func TestReportLongAndSchemaChange(t *testing.T) {
 		t.Error("沒有舊快照要講明")
 	}
 }
+
+func TestReportInvites(t *testing.T) {
+	invite := map[string][]string{"user_invites": {`{"id":"tokenhash","user_name":"evil","is_admin":true,"created_by":"boss","expires_at":9999999999}`}}
+	none, one := snap(t, nil), snap(t, invite)
+	if _, details := report(none, one); len(details) != 1 || details[0] != "user_invites 新增 evil（is_admin=true、boss 建立）" {
+		t.Errorf("新增邀請: %q", details)
+	}
+	if _, details := report(one, none); len(details) != 0 {
+		t.Errorf("邀請用掉或過期不該報: %q", details)
+	}
+}

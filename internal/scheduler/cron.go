@@ -76,7 +76,8 @@ func newSSRFGuardedRestyClient() *resty.Client {
 	transport := &http.Transport{DialContext: ssrf.DialContext, DisableKeepAlives: true}
 	// 不在 client 上設 timeout：逾時由每次嘗試的 context（task.TimeoutSeconds）決定，
 	// 否則 http.Client.Timeout 會先截斷超過 10 秒的任務
-	return resty.New().SetTransport(transport).SetResponseBodyLimit(maxResponseBodyBytes)
+	// 關掉 resty 預設的 cookie jar：client 是全部任務共用的，否則 A 任務的登入 cookie 會被 B 任務帶出去
+	return resty.New().SetCookieJar(nil).SetTransport(transport).SetResponseBodyLimit(maxResponseBodyBytes)
 }
 
 // jobCount 持鎖回傳目前已註冊的 cron job 數量

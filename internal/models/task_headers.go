@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // HeaderMask API 回應裡 headers 的值一律換成這個（多半是 token）。
@@ -59,4 +60,15 @@ func RestoreHeaders(input, old string) (string, error) {
 	}
 	out, _ := json.Marshal(in)
 	return string(out), nil
+}
+
+// CheckHostHeader http 任務不能自訂 Host：它會改變實際送達的網站，但允許清單與 sameTarget 只看網址，
+// 放行等於能把別人藏起來的 token 轉走。存檔時與送出前都要檢查（DB 裡可能有舊資料）
+func CheckHostHeader(headers map[string]string) error {
+	for k := range headers {
+		if strings.EqualFold(strings.TrimSpace(k), "Host") {
+			return errors.New("不能自訂 Host header，請把主機名稱直接寫在 endpoint")
+		}
+	}
+	return nil
 }

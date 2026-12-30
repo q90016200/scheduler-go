@@ -1,6 +1,25 @@
 package services
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/q90016200/scheduler-go/internal/models"
+)
+
+// 存檔時就要擋 Host header（自訂與簽名），不要等到執行才失敗
+func TestHostHeaderRejectedOnSave(t *testing.T) {
+	const want = "不能自訂 Host header，請把主機名稱直接寫在 endpoint"
+	err := checkTaskTarget(context.Background(), "http", "http://a.test", `{"hOsT":"evil.test"}`)
+	if !errors.Is(err, ErrBadInput) || err.Error() != want {
+		t.Errorf("自訂 header: %v", err)
+	}
+	_, err = prepareSign(models.SignConfig{Secret: "k", Template: "x", Headers: `{"Host":"evil.test","X-Sig":"{{signature}}"}`}, "")
+	if !errors.Is(err, ErrBadInput) || err.Error() != want {
+		t.Errorf("簽名 header: %v", err)
+	}
+}
 
 func TestSameTarget(t *testing.T) {
 	cases := []struct {

@@ -3,6 +3,7 @@
 import { computed, ref, watch } from 'vue'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import IconButton from './IconButton.vue'
+import { hasHostHeader, HOST_HEADER_ERROR } from '../utils/sign'
 import type { SignConfig } from '../types'
 
 const model = defineModel<SignConfig>({ required: true })
@@ -83,6 +84,7 @@ const example = computed(() => {
         <IconButton :icon="Delete" label="移除這個簽名 Header" @click="rows.splice(i, 1)" />
       </div>
       <el-button :icon="Plus" @click="rows.push({ key: '', value: '' })">新增</el-button>
+      <div v-if="hasHostHeader(rows.map((r) => r.key))" class="field-hint" style="width: 100%" role="alert"><span class="chip bad">{{ HOST_HEADER_ERROR }}</span></div>
       <div class="field-hint">值裡用 <span v-pre>{{signature}}</span> 代表算出來的簽名。</div>
     </el-form-item>
   </div>

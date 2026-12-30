@@ -58,7 +58,7 @@ func (s *AllowedTargetService) List() ([]models.AllowedTarget, []models.BlockedT
 
 // Check 即時檢查某個 endpoint 能不能用（建任務表單用）。不允許時回原因，允許時回空字串
 func (s *AllowedTargetService) Check(ctx context.Context, taskType, endpoint string) (bool, string) {
-	if err := checkTaskTarget(ctx, taskType, endpoint); err != nil {
+	if err := checkTaskTarget(ctx, taskType, endpoint, ""); err != nil {
 		return false, err.Error()
 	}
 	return true, ""

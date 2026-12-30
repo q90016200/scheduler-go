@@ -389,6 +389,10 @@ func (cs *CronScheduler) updateFailureStreakAndNotify(task *models.Task, source,
 // doHTTPAttempt 單次 HTTP 呼叫：網路錯誤／timeout／5xx 視為可重試；4xx 與不支援的 method 視為不可重試
 // （重試也不會有不同結果）。task.SuccessStatusCodes 有值時改以它判定成功。ctx 帶著 per-task 逾時，取代舊版寫死在 client 上的 10 秒。
 func (cs *CronScheduler) doHTTPAttempt(ctx context.Context, task *models.Task, headers map[string]string) (status, output, errMsg string, retryable bool) {
+	// 自訂 header 與簽名 header 都會走到這裡
+	if err := models.CheckHostHeader(headers); err != nil {
+		return models.EXEC_STATUS_FAILED, "", err.Error(), false
+	}
 	req := cs.restyClient.R().SetContext(ctx)
 	if len(headers) > 0 {
 		req.SetHeaders(headers)

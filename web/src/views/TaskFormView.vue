@@ -7,7 +7,7 @@ import CronInput from '../components/CronInput.vue'
 import IconButton from '../components/IconButton.vue'
 import StatusSwitch from '../components/StatusSwitch.vue'
 import SignFields from '../components/SignFields.vue'
-import { emptySign } from '../utils/sign'
+import { emptySign, hasHostHeader, HOST_HEADER_ERROR, signHasHostHeader } from '../utils/sign'
 import { checkTarget } from '../api/allowedTargets'
 import { listAllTaskGroups } from '../api/taskGroups'
 import { createTask, getNotifyConfig, getTask, previewCron, sendTestNotify, updateTask } from '../api/tasks'
@@ -194,11 +194,14 @@ const rules: FormRules<TaskWriteDTO> = {
   ],
 }
 
+const hostHeader = computed(() => form.type === 'http' && hasHostHeader(headerRows.value.map((r) => r.key)))
+
 async function handleSubmit() {
   if (!(await formRef.value?.validate().catch(() => false))) return
+  const customSign = form.type === 'http' && form.sign_mode === 'custom'
+  if (hostHeader.value || (customSign && signHasHostHeader(sign.value))) return ElMessage.error(HOST_HEADER_ERROR)
   const headers = Object.fromEntries(headerRows.value.filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value]))
-  const custom = form.type === 'http' && form.sign_mode === 'custom'
-  const payload = { ...form, headers: JSON.stringify(headers), sign: custom ? sign.value : undefined }
+  const payload = { ...form, headers: JSON.stringify(headers), sign: customSign ? sign.value : undefined }
   // rpc 不簽名
   if (form.type !== 'http') payload.sign_mode = 'none'
   saving.value = true
@@ -279,6 +282,7 @@ const title = computed(() => (original.value ? `編輯任務：${original.value.
             <IconButton :icon="Delete" label="移除這個 Header" @click="headerRows.splice(index, 1)" />
           </div>
           <el-button :icon="Plus" @click="headerRows.push({ key: '', value: '' })">新增 Header</el-button>
+          <div v-if="hostHeader" class="field-hint" style="width: 100%" role="alert"><span class="chip bad">{{ HOST_HEADER_ERROR }}</span></div>
           <div v-if="id" class="field-hint">已存的值會顯示成 ******（不會傳到瀏覽器），不改就沿用原本的值；目標換了主機、埠號或協定時要重新填。</div>
         </el-form-item>
       </el-card>

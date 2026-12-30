@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import StatusSwitch from './StatusSwitch.vue'
 import SignFields from './SignFields.vue'
-import { emptySign } from '../utils/sign'
+import { emptySign, HOST_HEADER_ERROR, signHasHostHeader } from '../utils/sign'
 import { useAuthStore } from '../stores/auth'
 import { createTaskGroup, deleteTaskGroup, listAllTaskGroups, updateTaskGroup } from '../api/taskGroups'
 import { listTasks } from '../api/tasks'
@@ -47,6 +47,7 @@ function openDialog(g?: TaskGroup) {
 }
 async function saveDialog() {
   if (!dlg.name.trim()) return
+  if (auth.isAdmin && signHasHostHeader(dlg.sign)) return ElMessage.error(HOST_HEADER_ERROR)
   busy.value = true
   try {
     // 只有管理員送 sign；一直沒密鑰的群組不送，避免無謂的安全通知

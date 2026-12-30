@@ -222,6 +222,7 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 | 如果舊版沒有 | 要做的事 |
 |---|---|
 | 請求簽名（`task_groups` 比對） | 有開每日比對的話，用 DB 管理員執行 `GRANT SELECT ON task_groups TO schedule_go_audit;`。第一次比對會把所有群組列成新增，屬正常 |
+| 邀請比對（`user_invites`） | 有開每日比對的話，**部署前**用 DB 管理員執行 `GRANT SELECT ON user_invites TO schedule_go_audit;`，沒做的話每日比對會跑不起來。第一次比對會把還沒用掉的邀請列成新增，屬正常 |
 
 執行紀錄很多時，資料庫遷移建索引會暫時鎖住寫入，請挑離峰時段部署。
 
@@ -271,7 +272,7 @@ sudo schedule-go-secrets rm TELEGRAM_BOT_TOKEN   # 刪除
 
 ## 每日比對
 
-每天早上 9 點（台北時間）比對 7 張表：`users`、`passkeys`、`user_totps`、`recovery_codes`、`allowed_targets`、`tasks`、`task_groups`，跟上次的快照不同就發 Telegram。**沒變也會發，哪天沒收到就是有問題。** 它是獨立的小程式，由 systemd timer 用 root 執行、跑完就結束，服務被駭也關不掉它。只有 VM 部署有，Docker 部署沒有。
+每天早上 9 點（台北時間）比對 8 張表：`users`、`passkeys`、`user_totps`、`recovery_codes`、`allowed_targets`、`tasks`、`task_groups`、`user_invites`，以及資料庫裡的函式、觸發器、rule（訊息裡叫 `db_objects`，服務本身不用，平常是 0），跟上次的快照不同就發 Telegram。**沒變也會發，哪天沒收到就是有問題。** 它是獨立的小程式，由 systemd timer 用 root 執行、跑完就結束，服務被駭也關不掉它。只有 VM 部署有，Docker 部署沒有。
 
 設定（第一次部署完、表都建好之後做）：
 
@@ -279,7 +280,7 @@ sudo schedule-go-secrets rm TELEGRAM_BOT_TOKEN   # 刪除
 2. VM 的 `/opt/schedule-go/.env` 加上 `AUDIT_POSTGRES_USER=schedule_go_audit`。
 3. `sudo schedule-go-secrets init-audit`：輸入 DB 密碼；bot token 按 Enter 就共用主服務的 bot 與聊天室（送到安全通知的 topic）。
 4. 再跑一次 `./deploy.sh`，它會啟用排程。DB 帳號與密碼只設一個，或完全沒有 Telegram 時，部署會停。
-5. 部署會自動跑一次比對（也可以 `sudo systemctl start schedule-go-audit` 手動跑），第一次是建立基準。確認訊息裡的管理員名單正確。
+5. 部署會自動跑一次比對（也可以 `sudo systemctl start schedule-go-audit` 手動跑），第一次是建立基準。確認訊息裡的管理員名單正確、`db_objects` 是 0（不是 0 就到資料庫看是誰建的函式或觸發器）。
 
 **共用 bot 的缺點**：直接改 DB 照樣抓得到；但如果是**服務本身**被駭，對方拿得到這隻 bot，能假冒「沒有變動」，也能刪掉真的警告。要擋這個，就另開一隻 bot 和另一個聊天室：`sudo schedule-go-secrets set AUDIT_TELEGRAM_BOT_TOKEN`，並在 `.env` 加 `AUDIT_TELEGRAM_CHAT_ID=…`。
 
@@ -292,6 +293,7 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 - 平常 `systemctl status schedule-go-audit` 顯示 `inactive` 是正常的。
 - 收到變動時，跟平常的「安全通知」對：那邊沒有的就要問清楚是誰做的。正常但不會有安全通知的操作：停用／啟用或刪除帳號、取消管理員權限、刪除 passkey、第一次綁定 2FA、用 `admin` 指令做的事。其餘的就是有人直接改 DB。
 - 快照在 `/var/lib/schedule-go-audit/snapshot.json`，只有 root 能讀。帳號名稱、狀態、排程這類欄位存原值，其餘（密碼、headers、endpoint、payload 等）只存 SHA-256。
+- 邀請被用掉、過期、撤銷會消失，屬正常，不通知；新增或被改才通知。
 - 平常就會自己變的欄位不比（登入時間、連續失敗次數、`updated_at`、passkey 計數器等）。升級版本新增欄位時會通知一行「多了欄位」。
 - 發送成功才換新快照。送不出去或 DB 連不上時每 5 分鐘重試，最多跑 3 次。
 
@@ -299,7 +301,7 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 
 ## 安全性
 
-- **允許目標清單**：`http`/`rpc` 任務只能連到管理員在「設定 → 允許目標」列出的目標，**清單為空時所有任務都會被擋**。格式：`api.example.com`（只含該網域）、`*.example.com`（所有子網域，不含 example.com 本身）比對網址上的主機名稱；`10.0.5.0/24`、`10.0.5.3` 比對實際連到的 IP。雲端 metadata（`169.254.0.0/16`、`fd00:ec2::254`、`100.100.100.200`）、link-local、multicast、`0.0.0.0` **永遠禁止**；本機（`127.0.0.1`）只有清單用 IP 明寫才放行，網域解析到本機一律擋。檢查在實際連線當下對解析後的 IP 進行（不受 DNS rebinding 影響），轉址也會再檢查；移出清單立即生效。建立/修改任務時也會先檢查，不在清單上回 400。
+- **允許目標清單**：`http`/`rpc` 任務只能連到管理員在「設定 → 允許目標」列出的目標，**清單為空時所有任務都會被擋**。格式：`api.example.com`（只含該網域）、`*.example.com`（所有子網域，不含 example.com 本身）比對網址上的主機名稱；`10.0.5.0/24`、`10.0.5.3` 比對實際連到的 IP。雲端 metadata（`169.254.0.0/16`、`fd00:ec2::254`、`100.100.100.200`）、link-local、multicast、`0.0.0.0` **永遠禁止**；本機（`127.0.0.1`）只有清單用 IP 明寫才放行，網域解析到本機一律擋。檢查在實際連線當下對解析後的 IP 進行（不受 DNS rebinding 影響），轉址也會再檢查；移出清單立即生效。建立/修改任務時也會先檢查，不在清單上回 400。`http` 任務不能自訂 `Host` header（自訂與簽名 headers 都是），因為它會改變實際送達的網站，請把主機名稱寫在 endpoint。
 - **Passkey**：設定 `WEBAUTHN_*` 後，使用者可在「設定 → 帳號」新增 passkey（要先輸入密碼 + 驗證碼），之後登入頁按「用 passkey 登入」即可，不用輸入帳號、密碼與驗證碼（passkey 要求解鎖裝置，所以算完整登入）。管理員重設某人的 2FA 時，他的 passkey 也一起刪除。API：`GET /api/auth/passkey/enabled`、`POST /api/auth/passkey/login/{begin,finish}`（不需登入），`GET /api/auth/passkeys`、`POST /api/auth/passkeys/register/{begin,finish}`、`DELETE /api/auth/passkeys/:id`（需登入）。
 - **登入**：伺服器端 session（登出、停用帳號立即生效），所有帳號強制 TOTP 兩步驟驗證（金鑰以 AES-GCM 加密，備用碼只存 SHA-256），改資料的請求用 `http.CrossOriginProtection` 擋跨站請求。
 - **來源 IP 白名單**：`ALLOWED_CLIENT_IPS`（見環境變數）。被鎖在外面時，清空該變數或加上正確 IP 後重啟即可；`./admin` 直接連資料庫，不受白名單影響。

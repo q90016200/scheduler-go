@@ -19,7 +19,27 @@ type table struct {
 	key   string
 	plain []string // 不是機密、可以存原值並顯示在通知裡的欄位
 	skip  []string // 平常就會自己變的欄位，不比，否則天天誤報
+
+	ignoreRemoved bool   // 平常就會自己消失的列，少了不報
+	query         string // 不是一般的表：改用這個查詢，每列回傳一個含 key 的 JSON
 }
+
+// dbObjectsQuery 資料庫裡會自己做事的東西：函式、觸發器、rule。服務本身一個都不用，
+// 被塞進來的話，換掉 DB 密碼之後還是會繼續動手腳。view 的 rule 與系統內建的不算；
+// event trigger 要 superuser 才能建，不看
+const dbObjectsQuery = `SELECT jsonb_build_object('id', id, 'definition', definition)::text FROM (
+	SELECT 'function ' || p.oid::regprocedure::text AS id,
+		CASE WHEN p.prokind = 'a' THEN 'aggregate' ELSE pg_get_functiondef(p.oid) END AS definition
+	FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+	WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+	UNION ALL
+	SELECT 'trigger ' || quote_ident(tgname) || ' on ' || tgrelid::regclass::text, tgenabled::text || ' ' || pg_get_triggerdef(oid)
+	FROM pg_trigger WHERE NOT tgisinternal
+	UNION ALL
+	SELECT 'rule ' || quote_ident(r.rulename) || ' on ' || r.ev_class::regclass::text, r.ev_enabled::text || ' ' || pg_get_ruledef(r.oid)
+	FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class
+	WHERE c.relkind IN ('r', 'p') AND c.relnamespace <> 'pg_catalog'::regnamespace
+) o`
 
 var tables = []table{
 	{name: "users", key: "id", plain: []string{"user_name", "is_admin", "status"}, skip: []string{"updated_at"}},
@@ -30,6 +50,9 @@ var tables = []table{
 	{name: "task_groups", key: "id", plain: []string{"name", "status", "updated_by"}, skip: []string{"updated_at"}},
 	// endpoint、payload、headers 都可能帶 token，只存指紋
 	{name: "tasks", key: "id", plain: []string{"name", "status", "schedule", "type", "updated_by"}, skip: []string{"updated_at", "consecutive_failures"}},
+	// 塞一張不會過期的管理員邀請 = 隨時能進來的後門。用掉、過期、撤銷都會刪除，屬正常
+	{name: "user_invites", key: "id", plain: []string{"user_name", "is_admin", "created_by", "expires_at"}, ignoreRemoved: true},
+	{name: "db_objects", key: "id", query: dbObjectsQuery},
 }
 
 // row 欄位名 → 值；plain 欄位是 JSON 原文，其餘是 sha256 指紋
@@ -48,12 +71,20 @@ func takeSnapshot(db *gorm.DB) (*snapshot, error) {
 		if err := tx.Exec("SET LOCAL row_security = off").Error; err != nil {
 			return err
 		}
+		// 只用內建的函式與運算子：表的擁有者可以在 public 放參數型別更相符的 to_jsonb(users)，回傳假資料騙過比對
+		if err := tx.Exec("SET LOCAL search_path = pg_catalog").Error; err != nil {
+			return err
+		}
 		for _, t := range tables {
-			if err := checkTable(tx, t.name); err != nil {
-				return err
+			query := t.query
+			if query == "" {
+				if err := checkTable(tx, t.name); err != nil {
+					return err
+				}
+				query = "SELECT to_jsonb(t)::text FROM public." + t.name + " t"
 			}
 			var raws []string
-			if err := tx.Raw("SELECT to_jsonb(t)::text FROM public." + t.name + " t").Scan(&raws).Error; err != nil {
+			if err := tx.Raw(query).Scan(&raws).Error; err != nil {
 				return fmt.Errorf("讀取 %s 失敗: %w", t.name, err)
 			}
 			rows := make(map[string]row, len(raws))
@@ -223,6 +254,9 @@ func diffTable(t table, old, now *snapshot) (lines []string, added, changed, rem
 			lines = append(lines, fmt.Sprintf("%s 修改 %s：%s", t.name, label(t, id, now), strings.Join(cols, "、")))
 		}
 	}
+	if t.ignoreRemoved {
+		return lines, added, changed, removed
+	}
 	for _, id := range slices.Sorted(maps.Keys(was)) {
 		if _, ok := is[id]; !ok {
 			removed++
@@ -252,6 +286,10 @@ func label(t table, id string, s *snapshot) string {
 		return short(r["name"])
 	case "allowed_targets":
 		return short(r["pattern"])
+	case "user_invites":
+		return short(r["user_name"])
+	case "db_objects":
+		return short(id)
 	}
 	uid := unquote(r["user_id"])
 	if u, ok := s.Tables["users"][uid]; ok {
@@ -265,6 +303,8 @@ func describe(t table, r row) string {
 	switch t.name {
 	case "users":
 		return fmt.Sprintf("（is_admin=%s、%s）", r["is_admin"], short(r["status"]))
+	case "user_invites":
+		return fmt.Sprintf("（is_admin=%s、%s 建立）", r["is_admin"], short(r["created_by"]))
 	case "tasks":
 		return fmt.Sprintf("（%s、%s）", short(r["status"]), short(r["schedule"]))
 	}

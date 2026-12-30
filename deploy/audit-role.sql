@@ -4,4 +4,4 @@
 CREATE ROLE schedule_go_audit LOGIN;
 ALTER ROLE schedule_go_audit SET default_transaction_read_only = on;
 GRANT USAGE ON SCHEMA public TO schedule_go_audit;
-GRANT SELECT ON users, passkeys, user_totps, recovery_codes, allowed_targets, tasks, task_groups TO schedule_go_audit;
+GRANT SELECT ON users, passkeys, user_totps, recovery_codes, allowed_targets, tasks, task_groups, user_invites TO schedule_go_audit;

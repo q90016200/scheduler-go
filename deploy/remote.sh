@@ -97,7 +97,7 @@ if [ $audit = 2 ]; then
   if ! systemctl start schedule-go-audit; then
     journalctl --namespace=schedule-go -u schedule-go-audit -n 5 --no-pager >&2 || true
     die "服務已部署好，但每日比對跑不起來。如果上面寫 permission denied，用 DB 管理員執行：
-   GRANT SELECT ON users, passkeys, user_totps, recovery_codes, allowed_targets, tasks, task_groups TO schedule_go_audit;
+   GRANT SELECT ON users, passkeys, user_totps, recovery_codes, allowed_targets, tasks, task_groups, user_invites TO schedule_go_audit;
    然後 sudo systemctl start schedule-go-audit 再試"
   fi
   echo "==> 每日比對 OK"

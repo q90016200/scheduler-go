@@ -1,4 +1,4 @@
-// audit 每日比對：把會影響「誰能登入、任務打去哪」的 6 張表跟上次的快照比，結果送到 Telegram。
+// audit 每日比對：把會影響「誰能登入、任務打去哪」的表和資料庫裡的函式、觸發器跟上次的快照比，結果送到 Telegram。
 // 由 root 的 systemd timer 執行（deploy/schedule-go-audit.*），跑完就結束；沒變也會發，沒收到訊息就是有問題。
 // 刻意跟服務分開：服務被駭也關不掉它、碰不到快照
 package main

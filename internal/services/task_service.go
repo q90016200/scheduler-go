@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/q90016200/scheduler-go/internal/models"
@@ -198,8 +199,16 @@ func taskFromReq(id string, input models.CreateTaskReq, userName string) *models
 	return task
 }
 
-// checkTaskTarget 建立/修改任務時先確認 endpoint 在允許清單上；真正的關卡在連線時（internal/ssrf）
-func checkTaskTarget(ctx context.Context, taskType, endpoint string) error {
+// checkTaskTarget 建立/修改任務時先確認 endpoint 在允許清單上、沒有用 Host header 改目標；
+// 真正的關卡在執行時（internal/ssrf、doHTTPAttempt）
+func checkTaskTarget(ctx context.Context, taskType, endpoint, headers string) error {
+	if taskType == "http" {
+		var m map[string]string
+		_ = json.Unmarshal([]byte(headers), &m) // 格式交給 validator / parseHeaders
+		if err := models.CheckHostHeader(m); err != nil {
+			return badInput{err}
+		}
+	}
 	host, err := ssrf.TargetHost(taskType, endpoint)
 	if err == nil {
 		err = ssrf.CheckTarget(ctx, host)
@@ -233,7 +242,7 @@ func groupErr(err error) error {
 }
 
 func (s *TaskService) CreateTask(input models.CreateTaskReq, userName string) (*models.Task, error) {
-	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint); err != nil {
+	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint, input.Headers); err != nil {
 		return nil, err
 	}
 	headers, err := models.RestoreHeaders(input.Headers, "")
@@ -271,7 +280,7 @@ var taskUpdatableColumns = []string{
 }
 
 func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq, userName string) (*models.Task, error) {
-	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint); err != nil {
+	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint, input.Headers); err != nil {
 		return nil, err
 	}
 	// 回應裡的 headers 值是遮罩過的；送回遮罩值 = 沿用舊值

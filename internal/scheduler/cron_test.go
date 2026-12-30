@@ -1,11 +1,13 @@
 package scheduler
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/ssrf"
 	"google.golang.org/grpc/connectivity"
 )
@@ -56,6 +58,59 @@ func TestSSRFGuardedRestyClientHasNoClientTimeout(t *testing.T) {
 	client := newSSRFGuardedRestyClient()
 	if got := client.GetClient().Timeout; got != 0 {
 		t.Fatalf("http.Client.Timeout = %v, want 0 (timeout must come from per-attempt context)", got)
+	}
+}
+
+// 回歸：client 全站共用，一個任務收到的 cookie 不能被別的任務帶出去
+func TestSSRFGuardedRestyClientDoesNotShareCookies(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Cookie")
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "task-a"})
+	}))
+	defer srv.Close()
+	t.Cleanup(func() { _ = ssrf.SetAllowlist(nil) })
+	if err := ssrf.SetAllowlist([]string{"127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	client := newSSRFGuardedRestyClient()
+	for range 2 {
+		if _, err := client.R().Get(srv.URL); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got != "" {
+		t.Fatalf("第二次請求帶了別人的 cookie: %q", got)
+	}
+}
+
+// 回歸：Host header 能繞過允許清單、把藏起來的 token 轉到別的網站，自訂 header 與簽名 header 都要擋
+func TestHTTPAttemptRejectsHostHeader(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
+	defer srv.Close()
+	t.Cleanup(func() { _ = ssrf.SetAllowlist(nil) })
+	if err := ssrf.SetAllowlist([]string{"127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	cs := newTestScheduler()
+	cs.restyClient = newSSRFGuardedRestyClient()
+	task := &models.Task{Type: "http", Method: "GET", Endpoint: srv.URL}
+	signed, _, err := signHeaders(&models.SignConfig{Secret: "k", Headers: `{"HOST":"evil.test"}`}, task, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, headers := range []map[string]string{{"host": "evil.test"}, signed} {
+		status, _, errMsg, retryable := cs.doHTTPAttempt(context.Background(), task, headers)
+		if status != models.EXEC_STATUS_FAILED || retryable || errMsg == "" {
+			t.Errorf("%v: status=%s retryable=%v err=%q", headers, status, retryable, errMsg)
+		}
+	}
+	if hits != 0 {
+		t.Fatalf("請求不該送出，卻送了 %d 次", hits)
+	}
+	if status, _, errMsg, _ := cs.doHTTPAttempt(context.Background(), task, map[string]string{"X-A": "b"}); status != models.EXEC_STATUS_SUCCESS || hits != 1 {
+		t.Fatalf("一般 header 應該照常送出: %s %s", status, errMsg)
 	}
 }
 

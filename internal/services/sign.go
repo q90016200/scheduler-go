@@ -27,6 +27,9 @@ func prepareSign(in models.SignConfig, oldSecret string) (models.SignConfig, err
 	}
 
 	headers := models.ParseSignHeaders(in.Headers)
+	if err := models.CheckHostHeader(headers); err != nil {
+		return in, badInput{err}
+	}
 	hasSignature := false
 	texts := []string{in.Template}
 	for k, v := range headers {
