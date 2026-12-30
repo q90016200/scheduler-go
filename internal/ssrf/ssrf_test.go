@@ -76,13 +76,19 @@ func TestTargetHost(t *testing.T) {
 		{"http", "http://10.0.0.1:8080/", "10.0.0.1"},
 		{"rpc", "grpc.internal:50051", "grpc.internal"},
 		{"rpc", "dns:///grpc.internal:50051", "grpc.internal"},
+		{"rpc", "my_svc:50051", "my_svc"},
+		{"rpc", "[fd00::1]:50051", "fd00::1"},
 	}
 	for _, c := range good {
 		if h, err := TargetHost(c.typ, c.endpoint); err != nil || h != c.host {
 			t.Errorf("TargetHost(%s, %s) = %q, %v", c.typ, c.endpoint, h, err)
 		}
 	}
-	for _, c := range [][2]string{{"http", "ftp://x.com"}, {"http", "x.com"}, {"rpc", "unix:///tmp/sock"}, {"rpc", "passthrough:///x:1"}, {"rpc", "nohost"}} {
+	for _, c := range [][2]string{{"http", "ftp://x.com"}, {"http", "x.com"}, {"rpc", "unix:///tmp/sock"}, {"rpc", "passthrough:///x:1"}, {"rpc", "nohost"},
+		// gRPC 把 target 當 URL 解析，這些會讓檢查到的主機和實際連線的不同
+		{"rpc", "attacker.com?.foo.com:1"}, {"rpc", "attacker.com#.foo.com:1"}, {"rpc", "10.0.0.5%3a50051?.foo.com:1"},
+		{"rpc", "attacker.com/.foo.com:1"}, {"rpc", "[fe80::1%25eth0]:1"}, {"rpc", ":50051"}, {"rpc", "x.com:0"}, {"rpc", "x.com:http"},
+	} {
 		if _, err := TargetHost(c[0], c[1]); err == nil {
 			t.Errorf("TargetHost(%s, %s) 應該失敗", c[0], c[1])
 		}

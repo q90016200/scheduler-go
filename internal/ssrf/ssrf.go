@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -200,11 +201,24 @@ func TargetHost(taskType, endpoint string) (string, error) {
 	if strings.Contains(target, "://") || strings.HasPrefix(target, "unix:") {
 		return "", errors.New("rpc endpoint 格式須為 host:port")
 	}
-	host, _, err := net.SplitHostPort(target)
-	if err != nil {
+	// gRPC 會把 target 當 URL 解析（? # 之後丟掉、%XX 解碼），所以只收嚴格的 host:port，
+	// 否則這裡看到的主機名稱和實際連線的不是同一個
+	host, port, err := net.SplitHostPort(target)
+	if err != nil || !validRPCHost(host) {
+		return "", errors.New("rpc endpoint 格式須為 host:port")
+	}
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
 		return "", errors.New("rpc endpoint 格式須為 host:port")
 	}
 	return host, nil
+}
+
+// validRPCHost 只收 IP（不含 zone）或主機名稱；底線是為了 docker 服務名
+func validRPCHost(h string) bool {
+	if ip, err := netip.ParseAddr(h); err == nil {
+		return ip.Zone() == ""
+	}
+	return validHostname(strings.ReplaceAll(strings.ToLower(strings.TrimSuffix(h, ".")), "_", "a"))
 }
 
 // CheckTarget 建立/修改任務時先檢查一次，讓使用者馬上看到看得懂的錯誤（真正的關卡在撥號時）。
