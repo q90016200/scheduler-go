@@ -261,12 +261,24 @@ func (ctrl *TaskController) CreateTaskGroupHandler(c *gin.Context) {
 		req.Status = models.STATUS_DISABLED
 	}
 
+	if req.Sign != nil && !middleware.CurrentUser(c).IsAdmin {
+		response.Fail(c, http.StatusForbidden, "只有管理員能設定群組簽名", nil)
+		return
+	}
+
 	task, err := ctrl.services.TaskServices.CreateTaskGroup(req, middleware.CurrentUser(c).UserName)
+	if errors.Is(err, services.ErrBadInput) {
+		response.Fail(c, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
 	if err != nil {
 		failInternal(c, err, "建立任務群組失敗")
 		return
 	}
 
+	if req.Sign != nil && req.Sign.Secret != "" {
+		securityNotify(c, "%s 建立任務群組「%s」並設定簽名密鑰", middleware.CurrentUser(c).UserName, task.Name)
+	}
 	response.Success(c, task, "任務群組已建立")
 }
 
@@ -279,7 +291,16 @@ func (ctrl *TaskController) UpdateTaskGroupHandler(c *gin.Context) {
 		return
 	}
 
+	if req.Sign != nil && !middleware.CurrentUser(c).IsAdmin {
+		response.Fail(c, http.StatusForbidden, "只有管理員能設定群組簽名", nil)
+		return
+	}
+
 	task, err := ctrl.services.TaskServices.UpdateTaskGroup(c.Param("id"), req, middleware.CurrentUser(c).UserName)
+	if errors.Is(err, services.ErrBadInput) {
+		response.Fail(c, http.StatusBadRequest, "簽名設定不正確："+errors.Unwrap(err).Error(), nil)
+		return
+	}
 	if err != nil {
 		failErr(c, err, "任務群組不存在", "更新任務群組失敗")
 		return
@@ -288,6 +309,9 @@ func (ctrl *TaskController) UpdateTaskGroupHandler(c *gin.Context) {
 	// 群組存成停用會一起停用底下的任務，等於改了任務；其餘群組修改不影響任務，不通知
 	if req.Status == models.STATUS_DISABLED {
 		securityNotify(c, "%s 儲存任務群組「%s」為停用（底下的任務一起停用）", middleware.CurrentUser(c).UserName, task.Name)
+	}
+	if req.Sign != nil {
+		securityNotify(c, "%s 儲存任務群組「%s」的簽名設定", middleware.CurrentUser(c).UserName, task.Name)
 	}
 	response.Success(c, task, "任務群組已更新")
 }

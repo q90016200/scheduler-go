@@ -27,6 +27,7 @@ var tables = []table{
 	{name: "user_totps", key: "user_id", plain: []string{"user_id"}, skip: []string{"last_used_step"}},
 	{name: "recovery_codes", key: "id", plain: []string{"user_id", "used_at"}},
 	{name: "allowed_targets", key: "id", plain: []string{"pattern", "created_by"}},
+	{name: "task_groups", key: "id", plain: []string{"name", "status", "updated_by"}, skip: []string{"updated_at"}},
 	// endpoint、payload、headers 都可能帶 token，只存指紋
 	{name: "tasks", key: "id", plain: []string{"name", "status", "schedule", "type", "updated_by"}, skip: []string{"updated_at", "consecutive_failures"}},
 }

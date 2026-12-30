@@ -88,6 +88,7 @@ export type SortField = 'name' | 'created_at' | 'status' | 'schedule'
 export type SortOrder = 'asc' | 'desc'
 
 export interface TaskGroup {
+  sign: SignConfig
   id: string
   name: string
   description: string
@@ -99,7 +100,20 @@ export interface TaskGroup {
   task_count?: number
 }
 
+export type SignMode = 'group' | 'custom' | 'none'
+
+// secret 回應裡是 ******（不改就原樣送回）；空字串 = 不簽名
+export type SignConfig = {
+  secret: string
+  template: string
+  algorithm: '' | 'sha256' | 'sha512'
+  encoding: '' | 'hex' | 'base64'
+  headers: string
+}
+
 export interface Task {
+  sign_mode: SignMode | ''
+  sign: SignConfig
   id: string
   group_id: string | null
   name: string
@@ -129,6 +143,8 @@ export interface Task {
 }
 
 export type TaskWriteDTO = {
+  sign_mode: SignMode
+  sign?: SignConfig
   group_id: string | null
   name: string
   description: string
@@ -153,6 +169,7 @@ export interface TaskStats {
 }
 
 export type TaskGroupWriteDTO = {
+  sign?: SignConfig
   name: string
   description: string
   status?: Status

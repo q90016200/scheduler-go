@@ -1,4 +1,31 @@
-專案資料夾結構
+## 畫面
+
+**總覽**
+![總覽](docs/images/dashboard.png)
+
+**任務**（左側群組、勾選後可批量刪除）
+![任務列表](docs/images/tasks.png)
+
+**新增任務**
+
+<img src="docs/images/task-new.png" alt="新增任務" width="720">
+
+**執行紀錄**
+![執行紀錄](docs/images/executions.png)
+
+**請求簽名**（群組編輯，只有管理員看得到簽名欄位）
+
+<img src="docs/images/signing.png" alt="簽名設定" width="480">
+
+## 請求簽名
+
+HTTP 任務送出前可加上 HMAC-SHA256 / SHA512 簽名（gRPC 不支援）。任務有三種選擇：**跟群組**（預設，密鑰由管理員在群組設定）、**自己設**、**不簽名**。
+
+- 簽名內容可用代號 `{{timestamp}}`（unix 秒）、`{{method}}`、`{{path}}`（含 query）、`{{body}}`（GET 為空）；header 的值另外可用 `{{signature}}`。
+- 每次嘗試（含重試）重新簽。密鑰以 `APP_SECRET` 推導的金鑰加密存 DB，畫面只顯示 `******`；換 `APP_SECRET` 要重填。
+- 刪除群組後，原本「跟群組」的任務不再簽名。
+
+## 專案資料夾結構
 ```plaintext
 schdule-go/
 ├── cmd/
@@ -240,9 +267,11 @@ sudo systemctl disable --now schedule-go    # 停止，重開機也不啟動（�
 
 ### 每日比對
 
-每天早上 9 點（台北時間）比對 6 張表：`users`、`passkeys`、`user_totps`、`recovery_codes`、`allowed_targets`、`tasks`，跟上次的快照不同就發 Telegram。**沒變也會發，哪天沒收到就是有問題。** 它是獨立的小程式，由 systemd timer 用 root 執行、跑完就結束，服務被駭也關不掉它。
+每天早上 9 點（台北時間）比對 7 張表：`users`、`passkeys`、`user_totps`、`recovery_codes`、`allowed_targets`、`tasks`、`task_groups`，跟上次的快照不同就發 Telegram。**沒變也會發，哪天沒收到就是有問題。** 它是獨立的小程式，由 systemd timer 用 root 執行、跑完就結束，服務被駭也關不掉它。
 
 設定（第一次部署完、表都建好之後做）：
+
+> 從沒有 `task_groups` 比對的舊版升級：用 DB 管理員執行一次 `GRANT SELECT ON task_groups TO schedule_go_audit;`，否則比對會失敗。
 
 1. 建唯讀 DB 帳號。在有這個 repo、連得到 DB 的電腦上（檔案不會留在 VM），用 DB 管理員執行 `psql -h <DB主機> -U postgres -d <資料庫> -f deploy/audit-role.sql`，再進 `psql` 打 `\password schedule_go_audit` 設密碼。
 2. VM 的 `/opt/schedule-go/.env` 加上 `AUDIT_POSTGRES_USER=schedule_go_audit`。
@@ -386,7 +415,7 @@ npm run build    # 產出 web/dist，供 Go 後端同源服務（含 vue-tsc 型
 | 導覽 | 路徑 | 說明 |
 |---|---|---|
 | 總覽 | `/dashboard` | 全站儀表板（首頁） |
-| 任務 | `/tasks` | 清單，左側是群組篩選（群組的新增/編輯/刪除也在這裡）；篩選條件會同步到網址。新增/編輯是整頁表單 `/tasks/new`、`/tasks/:id/edit`（即時檢查 endpoint 是否在允許清單、預覽未來 5 次執行時間）。詳情 `/tasks/:id`（概覽）與 `/tasks/:id/logs`（該任務的執行紀錄） |
+| 任務 | `/tasks` | 清單，左側是群組篩選（群組的新增/編輯/刪除也在這裡）；勾選後可「刪除所選」（限目前這頁）；篩選條件會同步到網址。新增/編輯是整頁表單 `/tasks/new`、`/tasks/:id/edit`（即時檢查 endpoint 是否在允許清單、預覽未來 5 次執行時間）。詳情 `/tasks/:id`（概覽）與 `/tasks/:id/logs`（該任務的執行紀錄） |
 | 執行紀錄 | `/executions` | 預設只看每次觸發的最終結果，展開可看全部重試嘗試，點開看完整輸出 |
 | 設定 | `/settings/…` | `users` 使用者與邀請（管理員）、`targets` 允許目標、`notify` 通知、`account` 帳號（改密碼、備用碼、換手機、passkey） |
 

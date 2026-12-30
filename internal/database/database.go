@@ -8,7 +8,9 @@ import (
 	"github.com/q90016200/scheduler-go/config"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 	"log"
+	"os"
 )
 
 // InitializeDB 初始化資料庫連接
@@ -35,7 +37,13 @@ func Open(pg config.PostgresConfig) (*gorm.DB, error) {
 
 	log.Printf("Connecting to database %s:%s/%s", pg.Host, pg.Port, pg.Database)
 
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{TranslateError: true})
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		TranslateError: true,
+		// ParameterizedQueries：錯誤與慢查詢日誌只印 ?，不印值（密碼雜湊、header token 會進 journal / docker logs）
+		Logger: gormlogger.New(log.New(os.Stdout, "\r\n", log.LstdFlags), gormlogger.Config{
+			SlowThreshold: 200 * time.Millisecond, LogLevel: gormlogger.Warn, Colorful: true, ParameterizedQueries: true,
+		}),
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -243,6 +243,9 @@ func (s *TaskService) CreateTask(input models.CreateTaskReq, userName string) (*
 	input.Headers = headers
 	task := taskFromReq(xid.New().String(), input, userName)
 	task.CreatedBy = userName
+	if task.SignMode, task.Sign, err = taskSign(input.SignMode, input.Sign, "", models.SignConfig{}, false); err != nil {
+		return nil, err
+	}
 
 	if err := s.db.Create(task).Error; err != nil {
 		return nil, groupErr(err)
@@ -273,11 +276,12 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq, userName
 	}
 	// 回應裡的 headers 值是遮罩過的；送回遮罩值 = 沿用舊值
 	var old models.Task
-	if err := s.db.Select("type", "endpoint", "headers").First(&old, "id = ?", id).Error; err != nil {
+	if err := s.db.Select(append([]string{"type", "endpoint", "headers", "sign_mode"}, signColumns...)).First(&old, "id = ?", id).Error; err != nil {
 		return nil, err
 	}
 	// 換了目標就不能沿用：否則不知道 token 的人也能把它轉送到自己的機器
-	if !sameTarget(old.Type, old.Endpoint, input.Type, input.EndPoint) {
+	targetChanged := !sameTarget(old.Type, old.Endpoint, input.Type, input.EndPoint)
+	if targetChanged {
 		old.Headers = ""
 	}
 	headers, err := models.RestoreHeaders(input.Headers, old.Headers)
@@ -286,11 +290,14 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq, userName
 	}
 	input.Headers = headers
 	task := taskFromReq(id, input, userName)
+	if task.SignMode, task.Sign, err = taskSign(input.SignMode, input.Sign, old.SignMode, old.Sign, targetChanged); err != nil {
+		return nil, err
+	}
 
 	// status 省略（空字串）時不更新該欄、沿用 DB 現值；否則 Select 會把 "" 寫進去，接著 SyncTask 取消排程
-	cols := taskUpdatableColumns
+	cols := slices.Concat(taskUpdatableColumns, []string{"sign_mode"}, signColumns)
 	if input.Status == "" {
-		cols = slices.DeleteFunc(slices.Clone(cols), func(c string) bool { return c == "status" })
+		cols = slices.DeleteFunc(cols, func(c string) bool { return c == "status" })
 	}
 	result := s.db.Model(&models.Task{}).Where("id = ?", id).Select(cols).Updates(task)
 	if result.Error != nil {
@@ -479,6 +486,12 @@ func (s *TaskService) CreateTaskGroup(input models.CreateTaskGroupReq, userName 
 		CreatedBy:   userName,
 		UpdatedBy:   userName,
 	}
+	if input.Sign != nil {
+		var err error
+		if group.Sign, err = prepareSign(*input.Sign, ""); err != nil {
+			return nil, err
+		}
+	}
 
 	if err := s.db.Create(group).Error; err != nil {
 		return nil, err
@@ -534,6 +547,18 @@ func (s *TaskService) UpdateTaskGroup(id string, input models.UpdateTaskGroupReq
 		cols := []string{"name", "description", "updated_by"}
 		if input.Status != "" {
 			cols = append(cols, "status")
+		}
+		if input.Sign != nil {
+			var old models.TaskGroup
+			if err := tx.First(&old, "id = ?", id).Error; err != nil {
+				return err
+			}
+			sign, err := prepareSign(*input.Sign, old.Sign.Secret)
+			if err != nil {
+				return err
+			}
+			group.Sign = sign
+			cols = append(cols, signColumns...)
 		}
 		result := tx.Model(&models.TaskGroup{}).Where("id = ?", id).
 			Select(cols).

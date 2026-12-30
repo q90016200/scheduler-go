@@ -6,6 +6,8 @@ import { Back, Delete, Plus } from '@element-plus/icons-vue'
 import CronInput from '../components/CronInput.vue'
 import IconButton from '../components/IconButton.vue'
 import StatusSwitch from '../components/StatusSwitch.vue'
+import SignFields from '../components/SignFields.vue'
+import { emptySign } from '../utils/sign'
 import { checkTarget } from '../api/allowedTargets'
 import { listAllTaskGroups } from '../api/taskGroups'
 import { createTask, getNotifyConfig, getTask, previewCron, sendTestNotify, updateTask } from '../api/tasks'
@@ -46,7 +48,9 @@ const form = reactive<TaskWriteDTO>({
   headers: '{}',
   success_status_codes: '',
   notify_fail_threshold: 0,
+  sign_mode: 'group',
 })
+const sign = ref(emptySign())
 
 // headers 用 key-value 列表編輯，送出時再序列化成 JSON 字串；已存的值是 ******，不改就原樣送回，後端換回舊值
 function parseHeaderRows(raw?: string) {
@@ -93,7 +97,9 @@ onMounted(async () => {
       headers: t.headers,
       success_status_codes: t.success_status_codes,
       notify_fail_threshold: t.notify_fail_threshold,
+      sign_mode: t.sign_mode || 'group',
     })
+    if (t.sign_mode === 'custom') sign.value = { ...t.sign }
     headerRows.value = parseHeaderRows(t.headers)
     loaded.value = true
   } catch (e) {
@@ -189,7 +195,10 @@ const rules: FormRules<TaskWriteDTO> = {
 async function handleSubmit() {
   if (!(await formRef.value?.validate().catch(() => false))) return
   const headers = Object.fromEntries(headerRows.value.filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value]))
-  const payload = { ...form, headers: JSON.stringify(headers) }
+  const custom = form.type === 'http' && form.sign_mode === 'custom'
+  const payload = { ...form, headers: JSON.stringify(headers), sign: custom ? sign.value : undefined }
+  // rpc 不簽名
+  if (form.type !== 'http') payload.sign_mode = 'none'
   saving.value = true
   try {
     const t = props.id ? await updateTask(props.id, payload) : await createTask(payload)
@@ -201,6 +210,12 @@ async function handleSubmit() {
     saving.value = false
   }
 }
+
+const groupSignHint = computed(() => {
+  const g = groups.value.find((x) => x.id === form.group_id)
+  if (!g) return '這個任務沒有群組，所以不會簽名。'
+  return g.sign?.secret ? `使用群組「${g.name}」的簽名設定。` : `群組「${g.name}」還沒設定簽名（由管理員設定），所以不會簽名。`
+})
 
 const title = computed(() => (original.value ? `編輯任務：${original.value.name} ${shortId(original.value.id)}` : '新增任務'))
 </script>
@@ -264,6 +279,18 @@ const title = computed(() => (original.value ? `編輯任務：${original.value.
           <el-button :icon="Plus" @click="headerRows.push({ key: '', value: '' })">新增 Header</el-button>
           <div v-if="id" class="field-hint">已存的值會顯示成 ******（不會傳到瀏覽器），不改就沿用原本的值；目標換了主機、埠號或協定時要重新填。</div>
         </el-form-item>
+      </el-card>
+
+      <el-card v-if="form.type === 'http'" header="簽名">
+        <el-form-item label="簽名">
+          <el-radio-group v-model="form.sign_mode">
+            <el-radio value="group">跟群組</el-radio>
+            <el-radio value="custom">自己設</el-radio>
+            <el-radio value="none">不簽名</el-radio>
+          </el-radio-group>
+          <div v-if="form.sign_mode === 'group'" class="field-hint" style="width: 100%">{{ groupSignHint }}</div>
+        </el-form-item>
+        <SignFields v-if="form.sign_mode === 'custom'" v-model="sign" :method="form.method" :endpoint="form.endpoint" :payload="form.payload" />
       </el-card>
 
       <el-card header="排程">

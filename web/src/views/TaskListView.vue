@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { ArrowDown, Plus, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { ElMessage, type TableInstance } from 'element-plus'
+import { ArrowDown, Delete, Plus, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import IconButton from '../components/IconButton.vue'
 import ResultBar from '../components/ResultBar.vue'
 import TaskGroupPanel from '../components/TaskGroupPanel.vue'
@@ -83,6 +83,33 @@ const handleDelete = (task: Task) =>
     panel.value?.reload()
   }, '刪除任務失敗')
 
+// 批量刪除只限目前這一頁勾到的；reserve-selection 讓背景刷新不清掉勾選，換頁或改篩選才清
+const table = ref<TableInstance>()
+const selectedTasks = ref<Task[]>([])
+const deleting = ref(false)
+const clearSelection = () => table.value?.clearSelection()
+watch([() => route.query, page], clearSelection)
+
+function handleBulkDelete() {
+  const targets = [...selectedTasks.value]
+  const names = targets.slice(0, 10).map((t) => t.name).join('、') + (targets.length > 10 ? '…' : '')
+  const enabled = targets.filter((t) => t.status === 'enabled').length
+  return confirmRun(`確定刪除 ${targets.length} 個任務（其中 ${enabled} 個啟用中）：${names}？執行紀錄也會一起刪除。`, '刪除任務', async () => {
+    deleting.value = true
+    // 逐筆呼叫既有的刪除 API：每筆照樣發通知，單筆失敗不影響其他筆
+    const failed: string[] = []
+    for (const t of targets) {
+      await deleteTask(t.id).catch((e: Error) => failed.push(`${t.name}（${e.message}）`))
+    }
+    deleting.value = false
+    clearSelection()
+    if (failed.length) ElMessage.error(`已刪除 ${targets.length - failed.length} 個，失敗：${failed.join('、')}`)
+    else ElMessage.success(`已刪除 ${targets.length} 個任務`)
+    load()
+    panel.value?.reload()
+  }, '刪除任務失敗')
+}
+
 async function handleStatusChange(task: Task, status: Status) {
   statusUpdatingIds.value.add(task.id)
   try {
@@ -110,6 +137,7 @@ function newTask() {
       </div>
       <div class="toolbar">
         <IconButton :icon="Refresh" label="重新整理" :loading="loading" @click="() => load()" />
+        <el-button v-if="selectedTasks.length" type="danger" plain :icon="Delete" :loading="deleting" @click="handleBulkDelete">刪除所選（{{ selectedTasks.length }}）</el-button>
         <el-button type="primary" :icon="Plus" @click="newTask">新增任務</el-button>
       </div>
     </div>
@@ -139,7 +167,8 @@ function newTask() {
         </div>
 
         <div class="scroll-x">
-          <el-table v-loading="loading" :data="tasks" style="width: 100%" :row-class-name="rowClassName" @sort-change="handleSortChange">
+          <el-table ref="table" v-loading="loading" :data="tasks" row-key="id" style="width: 100%" :row-class-name="rowClassName" @sort-change="handleSortChange" @selection-change="(v: Task[]) => (selectedTasks = v)">
+            <el-table-column type="selection" width="42" reserve-selection />
             <el-table-column prop="name" label="名稱" sortable="custom" min-width="170">
               <template #default="{ row }">
                 <TaskName :id="row.id" :name="row.name" :group="row.group?.name" :duplicate="duplicateNames.has(row.name)" />
