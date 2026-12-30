@@ -12,7 +12,7 @@ import { checkTarget } from '../api/allowedTargets'
 import { listAllTaskGroups } from '../api/taskGroups'
 import { createTask, getNotifyConfig, getTask, previewCron, sendTestNotify, updateTask } from '../api/tasks'
 import { useAuthStore } from '../stores/auth'
-import { formatTime } from '../utils/time'
+import { formatTime, zoneLabel } from '../utils/time'
 import { shortId } from '../utils/id'
 import type { NotifyConfig, Task, TaskGroup, TaskWriteDTO } from '../types'
 
@@ -298,7 +298,7 @@ const title = computed(() => (original.value ? `編輯任務：${original.value.
       <el-card header="排程">
         <el-form-item label="排程 (cron)" prop="schedule"><CronInput v-model="form.schedule" />
           <div v-if="auth.user?.timezone" class="field-hint" style="width: 100%">
-            排程以 {{ auth.user.timezone }} 時間計算；要用別的時區，在前面加 <code>CRON_TZ=Asia/Tokyo </code>
+            排程以 {{ zoneLabel(auth.user.timezone) }} 時間計算；要用別的時區，在前面加 <code>CRON_TZ=Asia/Tokyo </code>
             <template v-if="browserZone !== auth.user.timezone">。畫面上的時間是你電腦的時區（{{ browserZone }}）</template>
           </div>
         </el-form-item>

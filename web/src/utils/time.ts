@@ -10,3 +10,15 @@ export function formatDuration(r: { duration_ms?: number | null; started_at: num
   if (r.duration_ms != null) return formatMs(r.duration_ms)
   return r.finished_at && r.started_at ? `${Math.max(0, r.finished_at - r.started_at)} s` : '-'
 }
+
+// "Asia/Taipei (UTC+8)"。偏移用現在時間算（有夏令時間的地區會跟著變）；瀏覽器不認得的名稱就只顯示名稱
+export function zoneLabel(zone: string) {
+  try {
+    const part = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortOffset' })
+      .formatToParts(new Date())
+      .find((p) => p.type === 'timeZoneName')
+    return `${zone} (${part!.value.replace('GMT', 'UTC')})`
+  } catch {
+    return zone
+  }
+}

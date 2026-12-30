@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Expand, Fold, Histogram, List, Odometer, Setting, SwitchButton, Loading } from '@element-plus/icons-vue'
 import RunDrawer from './components/RunDrawer.vue'
+import { zoneLabel } from './utils/time'
 import { useAuthStore } from './stores/auth'
 import { useRunsStore } from './stores/runs'
 import { autoRefreshEnabled } from './composables/useAutoRefresh'
@@ -62,7 +63,7 @@ const section = computed(() => '/' + route.path.split('/')[1])
           <span class="avatar" aria-hidden="true">{{ auth.user.user_name.slice(0, 1).toUpperCase() }}</span>
           <span class="who-name label">{{ auth.user.user_name }}</span>
         </router-link>
-        <div v-if="auth.user?.timezone" class="tz label" title="排程用的時區">時區 {{ auth.user.timezone }}</div>
+        <div v-if="auth.user?.timezone" class="tz label" title="排程用的時區">時區 {{ zoneLabel(auth.user.timezone) }}</div>
         <el-switch v-model="autoRefreshEnabled" size="small" active-text="自動更新" aria-label="自動更新" />
         <el-switch v-model="isDark" size="small" active-text="深色" aria-label="深色主題" />
         <el-button text :icon="SwitchButton" aria-label="登出" title="登出" @click="handleLogout"><span class="label">登出</span></el-button>
