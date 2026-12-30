@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 任務頁左側的群組 facet（全部／各群組／未分組）＋選中群組時的操作（改名、啟停用、刪除）＋新群組
+// 任務頁上方的群組篩選（全部／各群組／未分組）＋選中群組時的操作（改名、啟停用、刪除）＋新群組
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Plus } from '@element-plus/icons-vue'
@@ -168,22 +168,23 @@ async function handleDelete(g: TaskGroup) {
 
 <style scoped>
 .facet {
-  display: grid;
-  gap: 12px;
-  align-content: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 ul {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 ul button {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
   padding: 6px 10px;
   border: 0;
   border-radius: var(--radius);
@@ -206,21 +207,22 @@ ul button.on {
   font-weight: 500;
 }
 .gname {
-  flex: 1;
-  min-width: 0;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .n {
-  margin-left: auto;
   font: 12px var(--mono);
   color: var(--mute);
 }
 .ops {
-  display: grid;
-  gap: 8px;
-  padding: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  padding: 4px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }

@@ -234,6 +234,10 @@ pre {
   font-size: 12px;
   color: var(--mute);
 }
+/* 固定欄要有底色，不然捲到底下的欄位會透出來（上面把列背景設成透明了） */
+.el-table .el-table__cell.el-table-fixed-column--right {
+  background: var(--panel);
+}
 .el-pagination {
   margin-top: 16px;
 }

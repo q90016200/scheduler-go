@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type TableInstance } from 'element-plus'
-import { ArrowDown, Delete, Plus, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { Delete, Edit, Plus, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import IconButton from '../components/IconButton.vue'
 import ResultBar from '../components/ResultBar.vue'
 import TaskGroupPanel from '../components/TaskGroupPanel.vue'
@@ -166,7 +166,7 @@ function newTask() {
           </el-select>
         </div>
 
-        <div class="scroll-x">
+        <div>
           <el-table ref="table" v-loading="loading" :data="tasks" row-key="id" style="width: 100%" :row-class-name="rowClassName" @sort-change="handleSortChange" @selection-change="(v: Task[]) => (selectedTasks = v)">
             <el-table-column type="selection" width="42" reserve-selection />
             <el-table-column prop="name" label="名稱" sortable="custom" min-width="170">
@@ -198,19 +198,12 @@ function newTask() {
                 <StatusSwitch :model-value="row.status" :loading="statusUpdatingIds.has(row.id)" @change="(val: Status) => handleStatusChange(row, val)" />
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="90">
+            <el-table-column label="操作" width="128" fixed="right">
               <template #default="{ row }">
-                <div class="toolbar">
+                <div class="row-actions">
                   <IconButton :icon="VideoPlay" :label="`立即執行 ${row.name}`" @click="runs.openFor(row)" />
-                  <el-dropdown trigger="click" @command="(c: string) => (c === 'edit' ? router.push(`/tasks/${row.id}/edit`) : handleDelete(row))">
-                    <el-button size="small" circle :icon="ArrowDown" :aria-label="`更多操作 ${row.name}`" />
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item command="edit">編輯</el-dropdown-item>
-                        <el-dropdown-item command="delete">刪除</el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
+                  <IconButton :icon="Edit" :label="`編輯 ${row.name}`" @click="router.push(`/tasks/${row.id}/edit`)" />
+                  <IconButton :icon="Delete" :label="`刪除 ${row.name}`" type="danger" @click="handleDelete(row)" />
                 </div>
               </template>
             </el-table-column>
@@ -226,9 +219,8 @@ function newTask() {
 <style scoped>
 .layout {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
 }
 .main {
   min-width: 0;
@@ -239,9 +231,11 @@ function newTask() {
   gap: 4px;
   margin-top: 2px;
 }
-@media (max-width: 860px) {
-  .layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.row-actions {
+  display: flex;
+  gap: 4px;
+}
+.row-actions :deep(.el-button) {
+  margin: 0;
 }
 </style>
