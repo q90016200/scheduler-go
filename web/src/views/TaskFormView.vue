@@ -27,6 +27,8 @@ const loaded = ref(!props.id)
 const saving = ref(false)
 const original = ref<Task>()
 
+const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']
 
 // 從任務列表選了群組再按「新增任務」時，預設帶入該群組
@@ -294,7 +296,12 @@ const title = computed(() => (original.value ? `編輯任務：${original.value.
       </el-card>
 
       <el-card header="排程">
-        <el-form-item label="排程 (cron)" prop="schedule"><CronInput v-model="form.schedule" /></el-form-item>
+        <el-form-item label="排程 (cron)" prop="schedule"><CronInput v-model="form.schedule" />
+          <div v-if="auth.user?.timezone" class="field-hint" style="width: 100%">
+            排程以 {{ auth.user.timezone }} 時間計算；要用別的時區，在前面加 <code>CRON_TZ=Asia/Tokyo </code>
+            <template v-if="browserZone !== auth.user.timezone">。畫面上的時間是你電腦的時區（{{ browserZone }}）</template>
+          </div>
+        </el-form-item>
         <el-form-item label="接下來 5 次">
           <ol v-if="preview.next.length" class="next">
             <li v-for="t in preview.next" :key="t" class="mono num">{{ formatTime(t) }}</li>

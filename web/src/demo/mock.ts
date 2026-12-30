@@ -65,7 +65,7 @@ const page = <T>(key: string, all: T[], p: Params) => {
 
 // 回傳 undefined = demo 不支援
 function get(url: string, p: Params): unknown {
-  if (url === '/auth/me') return { ...user, mfa_state: 'ok', recovery_codes_left: 10 }
+  if (url === '/auth/me') return { ...user, mfa_state: 'ok', recovery_codes_left: 10, timezone: 'Asia/Taipei' }
   if (url === '/auth/passkey/enabled') return { enabled: false }
   if (url === '/auth/passkeys') return []
   if (url === '/notify/config') return { telegram_configured: true }

@@ -67,6 +67,7 @@ export type MfaState = 'ok' | 'need_mfa' | 'need_enroll'
 export interface Me extends User {
   mfa_state: MfaState
   recovery_codes_left?: number
+  timezone: string // 排程用的時區
 }
 
 export interface EnrollInfo {

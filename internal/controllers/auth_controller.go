@@ -3,6 +3,7 @@ package controllers
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/q90016200/scheduler-go/config"
@@ -61,7 +62,7 @@ func (ctrl *AuthController) LoginHandler(c *gin.Context) {
 	if !ctrl.startSession(c, user.ID, state) {
 		return
 	}
-	response.Success(c, meResp{User: user, MFAState: state}, "密碼正確，請完成兩步驟驗證")
+	response.Success(c, newMeResp(user, state), "密碼正確，請完成兩步驟驗證")
 }
 
 // InviteCheckHandler 邀請頁先確認連結有效、顯示帳號名稱。token 放 body 不放網址，避免進 log
@@ -93,7 +94,7 @@ func (ctrl *AuthController) InviteAcceptHandler(c *gin.Context) {
 	if !ctrl.startSession(c, user.ID, models.MFA_NEED_ENROLL) {
 		return
 	}
-	response.Success(c, meResp{User: user, MFAState: models.MFA_NEED_ENROLL}, "帳號已建立，請綁定兩步驟驗證")
+	response.Success(c, newMeResp(user, models.MFA_NEED_ENROLL), "帳號已建立，請綁定兩步驟驗證")
 }
 
 func failInvite(c *gin.Context, err error) {
@@ -114,6 +115,11 @@ type meResp struct {
 	*models.User
 	MFAState          string `json:"mfa_state"`
 	RecoveryCodesLeft *int64 `json:"recovery_codes_left,omitempty"`
+	Timezone          string `json:"timezone"` // 排程用的時區（TIMEZONE），畫面顯示用
+}
+
+func newMeResp(user *models.User, state string) meResp {
+	return meResp{User: user, MFAState: state, Timezone: time.Local.String()}
 }
 
 func (ctrl *AuthController) LogoutHandler(c *gin.Context) {
@@ -131,7 +137,7 @@ func (ctrl *AuthController) LogoutHandler(c *gin.Context) {
 // 掛在 RequireSession 下，兩步驟驗證還沒過也能呼叫
 func (ctrl *AuthController) MeHandler(c *gin.Context) {
 	sess := middleware.CurrentSession(c)
-	resp := meResp{User: &sess.User, MFAState: sess.MFAState}
+	resp := newMeResp(&sess.User, sess.MFAState)
 	if sess.MFAState == models.MFA_OK {
 		n, err := ctrl.services.MFAService.RecoveryCodesLeft(sess.UserID)
 		if err != nil {
@@ -161,7 +167,7 @@ func (ctrl *AuthController) MFAVerifyHandler(c *gin.Context) {
 	if !ctrl.rotateSession(c, sess.UserID, models.MFA_OK) {
 		return
 	}
-	response.Success(c, meResp{User: &sess.User, MFAState: models.MFA_OK}, "登入成功")
+	response.Success(c, newMeResp(&sess.User, models.MFA_OK), "登入成功")
 }
 
 // MFAEnrollStartHandler 產生新的 TOTP secret（QR code）。

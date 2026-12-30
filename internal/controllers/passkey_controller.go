@@ -66,7 +66,7 @@ func (ctrl *AuthController) PasskeyLoginFinishHandler(c *gin.Context) {
 	if !ctrl.startSession(c, user.ID, models.MFA_OK) {
 		return
 	}
-	response.Success(c, meResp{User: user, MFAState: models.MFA_OK}, "登入成功")
+	response.Success(c, newMeResp(user, models.MFA_OK), "登入成功")
 }
 
 func (ctrl *AuthController) PasskeyListHandler(c *gin.Context) {
