@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- 前端 ----
-FROM node:22-alpine AS web
+FROM node:26-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
@@ -9,7 +9,7 @@ COPY web/ ./
 RUN npm run build
 
 # ---- 後端 ----
-FROM golang:1.27.1-alpine AS go
+FROM golang:1.27.5-alpine AS go
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
