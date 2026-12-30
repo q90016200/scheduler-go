@@ -1,3 +1,7 @@
+## Demo
+
+<https://q90016200.github.io/scheduler-go/>：只有前端、資料是假的，不會真的執行或儲存。本機看：`cd web && npm run build:demo && npx vite preview`。
+
 ## 畫面
 
 **總覽**

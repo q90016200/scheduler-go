@@ -18,8 +18,16 @@ window.addEventListener('vite:preloadError', () => {
   location.reload()
 })
 
-const app = createApp(App)
-app.use(createPinia())
-app.use(router)
-app.use(ElementPlus, { locale: zhTw })
-app.mount('#app')
+async function start() {
+  // Demo 版換成假後端；要在 router 第一次打 /auth/me 之前裝好。正式版這段整個被建置移除
+  if (import.meta.env.MODE === 'demo') {
+    const [{ installDemo }, { default: http }] = await Promise.all([import('./demo/mock'), import('./api/client')])
+    installDemo(http)
+  }
+  const app = createApp(App)
+  app.use(createPinia())
+  app.use(router)
+  app.use(ElementPlus, { locale: zhTw })
+  app.mount('#app')
+}
+start()
