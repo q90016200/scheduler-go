@@ -1,6 +1,26 @@
-## Demo
+# schedule-go
 
-<https://q90016200.github.io/scheduler-go/>：只有前端、資料是假的，不會真的執行或儲存。本機看：`cd web && npm run build:demo && npx vite preview`。
+網頁管理的排程器：依 cron 定時呼叫 HTTP / gRPC，記錄結果、失敗時通知。Go（Gin）+ PostgreSQL + Vue 3。
+
+**[線上 Demo](https://q90016200.github.io/scheduler-go/)**（只有前端、資料是假的，不會真的執行或儲存）
+
+## 目錄
+
+- [功能](#功能)・[畫面](#畫面)
+- [快速開始](#快速開始)
+- 使用：[頁面](#頁面)・[請求簽名](#請求簽名)
+- 部署：[部署設定](#部署設定docker-與-vm-共用)・[Docker](#docker-部署)・[VM](#vm-部署不用-docker)・[每日比對](#每日比對)
+- 參考：[安全性](#安全性)・[環境變數](#環境變數-env)・[API](#api-端點)・[日誌](#日誌與追蹤)
+- [開發](#開發)
+
+## 功能
+
+- HTTP（`GET`／`POST`／`PUT`／`DELETE`／`PATCH`）與 gRPC（server reflection，不用產生 stub）任務
+- 失敗重試、逾時、自訂成功狀態碼、立即執行（可重複、可取消）
+- 任務群組、批量刪除、HMAC 請求簽名
+- 連續失敗／恢復的 Telegram 通知、安全事件通知
+- 強制兩步驟驗證、passkey、邀請制帳號、允許目標清單、來源 IP 白名單
+- VM 部署另有每日比對：資料庫被偷改時通知
 
 ## 畫面
 
@@ -9,6 +29,9 @@
 
 **任務**（上方群組、勾選後可批量刪除）
 ![任務列表](docs/images/tasks.png)
+
+<details>
+<summary>更多畫面：新增任務、執行紀錄、請求簽名</summary>
 
 **新增任務**
 
@@ -21,76 +44,7 @@
 
 <img src="docs/images/signing.png" alt="簽名設定" width="480">
 
-## 請求簽名
-
-HTTP 任務送出前可加上 HMAC-SHA256 / SHA512 簽名（gRPC 不支援）。任務有三種選擇：**跟群組**（預設，密鑰由管理員在群組設定）、**自己設**、**不簽名**。
-
-- 簽名內容可用代號 `{{timestamp}}`（unix 秒）、`{{method}}`、`{{path}}`（含 query）、`{{body}}`（GET 為空）；header 的值另外可用 `{{signature}}`。
-- 每次嘗試（含重試）重新簽。密鑰以 `APP_SECRET` 推導的金鑰加密存 DB，畫面只顯示 `******`；換 `APP_SECRET` 要重填。
-- 刪除群組後，原本「跟群組」的任務不再簽名。
-
-## 專案資料夾結構
-```plaintext
-schdule-go/
-├── cmd/
-│   ├── admin/              # 伺服器端管理工具：建立使用者/管理員、邀請連結、重設 2FA (go run ./cmd/admin create --admin <name>)
-│   │   └── main.go
-│   ├── audit/              # 每日比對：DB 被偷改時發 Telegram（VM 部署用，見「每日比對」）
-│   └── migrate/            # 資料庫遷移工具 (go run cmd/migrate/migrate.go)
-│       └── migrate.go
-├── config/                 # 配置檔案和初始化
-│   ├── config.go
-│   └── audit.go            # 每日比對的設定
-├── deploy/                 # VM 部署：systemd 設定、remote.sh、密碼工具 schedule-go-secrets、audit-role.sql
-├── docker/                 # 本地開發用 docker-compose（postgres）
-│   ├── docker-compose.yaml
-│   └── postgres/
-├── internal/               # 私有應用程式邏輯
-│   ├── app/                # 依賴組裝 (AppServices)
-│   │   └── app_services.go
-│   ├── database/           # 資料庫連線和初始化
-│   │   └── database.go
-│   ├── controllers/        # 控制器層（處理 API 請求）
-│   │   ├── auth_controller.go
-│   │   ├── user_controller.go           # 使用者管理控制器
-│   │   ├── task_controller.go           # 任務與群組管理控制器
-│   │   ├── task_execution_log_controller.go # 任務執行紀錄與（全站/單一任務）儀表板控制器
-│   │   └── notify_controller.go         # 回報通知管道是否已設定（不回傳憑證本身）
-│   ├── models/             # 資料結構和資料庫模型
-│   │   ├── user.go
-│   │   ├── task.go                # 任務、群組模型
-│   │   ├── task_execution_log.go  # 任務執行紀錄模型
-│   │   └── validation.go          # 註冊 Task 的結構層級驗證（ValidateTaskMethod）
-│   ├── services/           # 業務邏輯層，直接操作 *gorm.DB（無獨立的 repositories 層）
-│   │   ├── auth_service.go
-│   │   ├── user_service.go            # 使用者管理服務
-│   │   ├── task_service.go            # 任務與群組服務
-│   │   └── task_execution_log_service.go # 任務執行紀錄服務
-│   ├── scheduler/          # cron 排程器，執行 http/rpc 任務、記錄執行結果、清除過期紀錄
-│   │   ├── cron.go              # cron.Recover 防護、每分鐘 poller、只能連允許目標的 resty client
-│   │   └── jobs.go
-│   ├── notify/             # Telegram 通知（任務失敗/恢復、安全事件）
-│   ├── ssrf/               # 任務只能連到「允許目標」清單（ssrf.go，見下方「安全性」）
-│   ├── middleware/         # 中介軟體
-│   │   ├── auth_middleware.go  # session 登入、管理員、跨站請求（CSRF）防護
-│   │   ├── ip_allowlist.go     # 來源 IP 白名單
-│   │   └── tracing_middleware.go # trace_id（沿用 X-Request-ID 或自動產生）
-│   └── router/             # 路由設定，同時負責服務 web/dist 前端靜態檔（SPA fallback）
-│       └── router.go
-├── pkg/                    # 公用元件（工具、輔助功能等）
-│   ├── logger/             # 日誌記錄（stdout 彩色 / 檔案 JSON 分流，見下方「日誌與追蹤」）
-│   ├── response/           # API 回應封裝
-│   └── utils/              # 驗證器（validator.go）等公用工具
-├── web/                    # Vue3 + TypeScript + Vite + Element Plus 前端（見下方「前端」）
-├── .dockerignore
-├── .env                    # 環境變數配置（本機，不進版控）
-├── .env.example            # 環境變數範本（cp 成 .env）
-├── Dockerfile              # 多階段建置映像
-├── go.mod                  # Go modules 配置
-├── main.go                 # 服務進入點
-└── README.md               # 專案說明文件
-
-```
+</details>
 
 ## 快速開始
 
@@ -121,8 +75,6 @@ schdule-go/
 
    會自動建立/更新 `User`、`Session`、`UserTOTP`、`RecoveryCode`、`UserInvite`、`Passkey`、`AllowedTarget`、`Task`、`TaskGroup`、`TaskExecutionLog` 等表，schema 有異動時重跑即可。**每次更新版本都要先跑遷移再啟動**：缺表時伺服器會直接啟動失敗（例如 `relation "allowed_targets" does not exist`）。
 
-   **這一版的變更**：`task_execution_logs` 新增 `run_id` 欄位（一次觸發含重試共用，舊資料為空字串）並調整索引（新增 `(task_id, started_at)`、`batch_id` 改為 partial、刪除被取代的舊索引）。遷移是冪等的，重跑安全；但**資料量大時建索引（非 `CONCURRENTLY`）會鎖住該表寫入，請在離峰時段跑 migrate**，且必須先 migrate 再啟動新版（否則寫入執行紀錄會因缺 `run_id` 欄位失敗）。遷移也會新增 nullable 的 `duration_ms` 欄位（同樣需要先 migrate 再啟動），並把任務與群組舊資料的 `created_by`/`updated_by` 從使用者 id 改成使用者名稱。
-
    **建立第一個管理員**（系統沒有公開註冊，帳號只能由管理員或這個工具建立）：
 
    ```bash
@@ -143,19 +95,55 @@ schdule-go/
 
 5. **啟動前端**
 
-   參考下方「前端」段落，`cd web && npm install && npm run dev`，開發伺服器預設在 http://localhost:5173。
+   `cd web && npm install && npm run dev`，開發伺服器預設在 http://localhost:5173。
 
-6. **執行測試**（選用）
+## 頁面
 
-   ```bash
-   go test ./...
-   ```
+左側導覽 4 項：
 
-   涵蓋排程（cron 註冊、HTTP 成功/重試判定、立即執行、取消）、允許目標與連線檢查、登入/2FA/passkey、headers 遮罩、IP 白名單、通知（錯誤訊息不洩漏 token）、路由權限與驗證器。排程相關程式碼可另外跑 `go test -race ./internal/scheduler/...` 檢查併發安全。
+| 導覽 | 路徑 | 說明 |
+|---|---|---|
+| 總覽 | `/dashboard` | 全站儀表板（首頁） |
+| 任務 | `/tasks` | 清單，上方是群組篩選（群組的新增/編輯/刪除也在這裡）；每列有執行、編輯、刪除三顆按鈕，勾選後可「刪除所選」（限目前這頁）；篩選條件會同步到網址。新增/編輯是整頁表單 `/tasks/new`、`/tasks/:id/edit`（即時檢查 endpoint 是否在允許清單、預覽未來 5 次執行時間）。詳情 `/tasks/:id`（概覽）與 `/tasks/:id/logs`（該任務的執行紀錄） |
+| 執行紀錄 | `/executions` | 預設只看每次觸發的最終結果，展開可看全部重試嘗試，點開看完整輸出 |
+| 設定 | `/settings/…` | `users` 使用者與邀請（管理員）、`targets` 允許目標、`notify` 通知、`account` 帳號（改密碼、備用碼、換手機、passkey） |
+
+使用者列表每列有獨立的「重設密碼」按鈕（編輯對話框不含密碼欄）。舊路徑（`/groups`、`/users`、`/allowed-targets`、`/account`）會自動導向新位置。
+
+「立即執行」開啟側邊抽屜，換頁後仍會持續輪詢進度，左側導覽會顯示「N 批執行中」。左側選單可收合，下方顯示排程時區；可在導覽列切換淺色/深色主題（記在瀏覽器 `localStorage`）。清單與詳情頁會自動背景刷新（任務清單 120 秒、其餘 30 秒，不蓋 loading），導覽列的開關可關閉，全站共用。
+
+## 請求簽名
+
+HTTP 任務送出前可加上 HMAC-SHA256 / SHA512 簽名（gRPC 不支援）。任務有三種選擇：**跟群組**（預設，密鑰由管理員在群組設定）、**自己設**、**不簽名**。
+
+- 簽名內容可用代號 `{{timestamp}}`（unix 秒）、`{{method}}`、`{{path}}`（含 query）、`{{body}}`（GET 為空）；header 的值另外可用 `{{signature}}`。
+- 每次嘗試（含重試）重新簽。密鑰以 `APP_SECRET` 推導的金鑰加密存 DB，畫面只顯示 `******`；換 `APP_SECRET` 要重填。
+- 刪除群組後，原本「跟群組」的任務不再簽名。
+
+## 部署設定（Docker 與 VM 共用）
+
+`.env.example` 是本機開發值，不要直接沿用：
+
+- `APP_SECRET` 換成至少 32 字元的隨機字串（`openssl rand -base64 32`），不要保留 `change-me-…`。它用來加密兩步驟驗證的金鑰與請求簽名密鑰：**換掉它，所有人的 2FA 都要重新綁定**（用 `./admin reset-mfa <name>` 逐一重設），**簽名密鑰要重填**。
+- 伺服器時間要準（開 NTP），差太多驗證碼會一直錯。
+- `COOKIE_SECURE`：有 HTTPS 時設 `true`（預設值）；純 http 的測試機要設 `false`，否則瀏覽器不會送出登入 cookie，會一直被導回登入頁。
+- 前面有反向代理（Caddy、nginx）時，把代理的 IP 填進 `TRUSTED_PROXIES`，否則伺服器看到的來源 IP 全都是代理的 IP（影響 IP 白名單與登入鎖定）。
+- `APP_ENV=production`。`.env.example` 為 `development`，會讓 gin 維持 debug 模式並把 `LOG_LEVEL` 預設成 `debug`。
+- 只給公司網路用時，設 `ALLOWED_CLIENT_IPS`（例如 `10.0.0.0/8`）。設錯被擋在外面時，頁面會顯示伺服器看到的 IP；改 `.env` 後重啟即可。
+- 要用 passkey 時設 `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGINS`（需要 HTTPS 網域，或用 `localhost` 測試）。純 http + IP 的測試機不用設。
 
 ## Docker 部署
 
-repo 根目錄的 `Dockerfile` 為多階段建置（前端 `npm run build` → Go 編譯 `server`、`migrate`、`admin` → `alpine` 執行映像，非 root 使用者）。設定一律走環境變數，映像內不含 `.env`：
+repo 根目錄的 `Dockerfile` 為多階段建置（前端 `npm run build` → Go 編譯 `server`、`migrate`、`admin` → `alpine` 執行映像，非 root 使用者）。設定一律走環境變數，映像內不含 `.env`。
+
+### 第一次
+
+先照上面「部署設定」準備 `.env`。Docker 另外注意：
+
+- `POSTGRES_HOST` 要改成容器可達的位址：Docker Desktop 用 `host.docker.internal`；Linux 需加上 `--add-host=host.docker.internal:host-gateway`，不能用 `127.0.0.1`。
+- 要保留 `logs/app.log` 時掛載 volume：`-v $(pwd)/logs:/app/logs`（目錄需讓 uid `10001` 可寫，例如 `mkdir logs && sudo chown 10001 logs`），否則容器重建後日誌會消失。
+
+再依序執行：
 
 ```bash
 docker build -t schedule-go .
@@ -172,21 +160,11 @@ docker run --rm --env-file .env schedule-go ./admin invite [--admin] bob   # 產
 docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手機掉了：清掉 2FA、備用碼、passkey 與所有登入
 ```
 
-**更新版本**：`docker build` → `./migrate` → 停掉舊容器 → 用同樣參數啟動新容器。
+然後用管理員登入、綁兩步驟驗證，到「**設定 → 允許目標**」加上任務要連的目標（清單空的時候所有任務都會被擋）。
 
-**上線後第一件事**：用管理員登入、綁 2FA，到「允許目標」加上任務要連的目標（清單空的時候所有任務都會被擋）。
+### 之後更新
 
-部署前請調整 `.env`（`.env.example` 是本機開發值，不宜直接沿用）：
-
-- `APP_SECRET` 換成至少 32 字元的隨機字串（`openssl rand -base64 32`），不要保留 `change-me-…`。它用來加密兩步驟驗證的金鑰：**換掉它，所有人的 2FA 都要重新綁定**（用 `./admin reset-mfa <name>` 逐一重設）。
-- 伺服器時間要準（開 NTP），差太多驗證碼會一直錯。
-- `COOKIE_SECURE`：有 HTTPS 時設 `true`（預設值）；純 http 的測試機要設 `false`，否則瀏覽器不會送出登入 cookie，會一直被導回登入頁。
-- 前面有反向代理（Caddy、nginx）時，把代理的 IP 填進 `TRUSTED_PROXIES`，否則伺服器看到的來源 IP 全都是代理的 IP（影響 IP 白名單與登入鎖定）。
-- `APP_ENV=production`。`.env.example` 為 `development`，會讓 gin 維持 debug 模式並把 `LOG_LEVEL` 預設成 `debug`。
-- `POSTGRES_HOST` 要改成容器可達的位址：Docker Desktop 用 `host.docker.internal`；Linux 需加上 `--add-host=host.docker.internal:host-gateway`，不能用 `127.0.0.1`。
-- 要保留 `logs/app.log` 時掛載 volume：`-v $(pwd)/logs:/app/logs`（目錄需讓 uid `10001` 可寫，例如 `mkdir logs && sudo chown 10001 logs`），否則容器重建後日誌會消失。
-- 只給公司網路用時，設 `ALLOWED_CLIENT_IPS`（例如 `10.0.0.0/8`）。設錯被擋在外面時，頁面會顯示伺服器看到的 IP；改 `.env` 後重啟容器即可。
-- 要用 passkey 時設 `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGINS`（需要 HTTPS 網域，或用 `localhost` 測試）。純 http + IP 的測試機不用設。
+`docker build` → `./migrate` → 停掉舊容器 → 用同樣參數啟動新容器。
 
 映像內建 `HEALTHCHECK`，打 `GET /healthz`。
 
@@ -194,94 +172,114 @@ docker run --rm --env-file .env schedule-go ./admin reset-mfa bob          # 手
 
 ## VM 部署（不用 Docker）
 
-在本機編譯，只把成品傳到 Linux VM，用 systemd 跑。VM 不需要裝 Go、Node 或 Docker。第一次與之後更新都是同一個指令：
+在本機編譯，只把成品傳到 Linux VM，用 systemd 跑。VM 不需要裝 Go、Node 或 Docker。
 
 ```bash
 ./deploy.sh user@vm          # VM 是 x86
 ./deploy.sh user@vm arm64    # VM 是 arm
 ```
 
-**執行前**：
+### 需要的東西
 
-- 你的電腦（執行 `deploy.sh` 的那台）要有 Go（版本見 `go.mod`）、Node.js 22 以上（含 npm）、`rsync`、`ssh`，因為程式是在這裡編好才傳過去。
-- VM 的 systemd 要 250 以上（Ubuntu 24.04+、Debian 12+、RHEL 9+；Ubuntu 22.04 是 249，不能用；用 `systemctl --version` 看），要有 `rsync`、`curl`。
+- 你的電腦：Go（版本見 `go.mod`）、Node.js 22 以上（含 npm）、`rsync`、`ssh`。
+- VM：systemd 250 以上（Ubuntu 24.04+、Debian 12+、RHEL 9+；Ubuntu 22.04 是 249，不能用；`systemctl --version` 可看）、`rsync`、`curl`。
 - ssh 使用者要有 sudo 權限。
-- VM 上要先有 `/opt/schedule-go/.env`（腳本不會傳它；設定值參考上面「部署前請調整 `.env`」，`POSTGRES_HOST` 直接填 VM 連得到的位址）。**密碼不要放進去**，有 `APP_SECRET`、`POSTGRES_PASSWORD`、`TELEGRAM_BOT_TOKEN`、`AUDIT_POSTGRES_PASSWORD`、`AUDIT_TELEGRAM_BOT_TOKEN` 的值部署會停下來。
 
-最少要有：
+### 第一次
 
-```
-APP_ENV=production
-SERVER_PORT=8080
-POSTGRES_HOST=
-POSTGRES_PORT=5432
-POSTGRES_USER=
-POSTGRES_DATABASE=
-TELEGRAM_CHAT_ID=
-```
+1. 在 VM 建 `/opt/schedule-go/.env`（腳本不會傳它）。最少要有下面這些，其他設定見上面「部署設定」，`POSTGRES_HOST` 直接填 VM 連得到的位址：
 
-沒有 HTTPS（用 `http://` 連）要再加 `COOKIE_SECURE=false`，不然會登入不了。
+   ```
+   APP_ENV=production
+   SERVER_PORT=8080
+   POSTGRES_HOST=
+   POSTGRES_PORT=5432
+   POSTGRES_USER=
+   POSTGRES_DATABASE=
+   TELEGRAM_CHAT_ID=
+   ```
 
-**第一次部署會請你輸入密碼**（畫面不顯示）：
+   沒有 HTTPS（用 `http://` 連）要再加 `COOKIE_SECURE=false`，不然會登入不了。**密碼不要放進去**：`APP_SECRET`、`POSTGRES_PASSWORD`、`TELEGRAM_BOT_TOKEN`、`AUDIT_POSTGRES_PASSWORD`、`AUDIT_TELEGRAM_BOT_TOKEN` 有值的話部署會停下來。
 
-| 名稱 | 可以留空嗎 |
+2. 執行 `./deploy.sh user@vm`，照提示輸入密碼（畫面不顯示）：
+
+   | 名稱 | 可以留空嗎 |
+   |---|---|
+   | `POSTGRES_PASSWORD` | 不行 |
+   | `APP_SECRET` | 按 Enter 自動產生。**產生後用 `sudo schedule-go-secrets show APP_SECRET` 抄一份到密碼 app**，弄丟的話所有人的 2FA 都要重綁。DB 已經有人在用時要貼舊的那個 |
+   | `TELEGRAM_BOT_TOKEN` | 可以，但不會有任何通知；要和 `.env` 的 `TELEGRAM_CHAT_ID` 一起填或一起空，只填一半部署會停、服務不啟動 |
+
+3. 在 VM 建管理員：`sudo schedule-go-run admin create --admin alice`。
+4. 登入、綁兩步驟驗證，到「**設定 → 允許目標**」加上任務要連的目標（清單空的時候所有任務都會被擋）。
+5. 建議接著設定下面的「每日比對」。
+
+### 之後更新
+
+同一個指令：`./deploy.sh user@vm`。看到 `部署成功 (healthz OK)` 就好了；有開每日比對的話，還要看到 `每日比對 OK`。
+
+**升級注意**（從舊版升上來時看一次）：
+
+| 如果舊版沒有 | 要做的事 |
 |---|---|
-| `POSTGRES_PASSWORD` | 不行 |
-| `APP_SECRET` | 按 Enter 自動產生。**產生後用 `sudo schedule-go-secrets show APP_SECRET` 抄一份到密碼 app**，弄丟的話所有人的 2FA 都要重綁。DB 已經有人在用時要貼舊的那個 |
-| `TELEGRAM_BOT_TOKEN` | 可以，但不會有任何通知；要和 `.env` 的 `TELEGRAM_CHAT_ID` 一起填或一起空，只填一半部署會停、服務不啟動 |
+| 請求簽名（`task_groups` 比對） | 有開每日比對的話，用 DB 管理員執行 `GRANT SELECT ON task_groups TO schedule_go_audit;`。第一次比對會把所有群組列成新增，屬正常 |
 
-密碼用 `systemd-creds` 加密存在 `/etc/schedule-go/secrets/`，服務啟動時 systemd 才解密給它。加密金鑰在同一台主機（`/var/lib/systemd/credential.secret`，只有 root 能讀），所以擋得住一般帳號、單獨外流的設定檔，**擋不住 root 或整顆硬碟被拿走**。換一台 VM 時這些檔案搬過去也解不開，要重新輸入，`APP_SECRET` 貼原本那個。
+執行紀錄很多時，資料庫遷移建索引會暫時鎖住寫入，請挑離峰時段部署。
 
-```bash
-sudo schedule-go-secrets list                    # 哪些設定了（不顯示內容）
-sudo schedule-go-secrets set POSTGRES_PASSWORD   # 換密碼，之後 sudo systemctl restart schedule-go
-sudo schedule-go-secrets rm TELEGRAM_BOT_TOKEN   # 刪除
-```
+### 出事怎麼辦
 
-**權限**：服務用專用帳號 `schedule-go` 執行（不能登入、不能 sudo）。程式與 `.env` 歸 root，服務只能寫 `logs/`。
+| 狀況 | 現在的狀態 | 處理 |
+|---|---|---|
+| 檢查沒過（systemd 版本、`.env`、密碼） | 什麼都沒動 | 照訊息修好再跑一次 |
+| migrate 失敗 | 舊服務還在跑，但**程式檔和網頁已經換成新的**，重啟就會變新版 | 修好原因重跑，或退版 |
+| `healthz 沒過` | 新版沒起來 | 看 log（見下面），修好重跑，或退版 |
+| `每日比對跑不起來` | 服務已部署成功 | 照訊息處理（通常是少了 `GRANT`），再 `sudo systemctl start schedule-go-audit` |
 
-**腳本做的事**（`deploy.sh` 在本機、`deploy/remote.sh` 在 VM）：編前端與 `server`/`migrate`/`admin`/`audit` → rsync 到 VM → 檢查 systemd 版本、`.env` 與密碼（有問題就停，不動正在跑的版本）→ 安裝到 `/opt/schedule-go`（舊的 `server` 備份為 `server.prev`）→ 安裝 systemd 與 journal 設定（`deploy/`）→ 跑 `./migrate` → 重啟 → 等 `/healthz` 通過。migrate 失敗會中止，舊版繼續跑；沒有自動回滾，要回滾就把 `server.prev` 換回 `server` 再 `systemctl restart schedule-go`。
+**退版**（不會自動退）：在你的電腦 `git checkout <舊的 commit>`，再跑一次 `./deploy.sh`，程式和網頁會一起退回去；資料庫多出的欄位留著即可。VM 上只留了舊的 `server`（`/opt/schedule-go/server.prev`），只換它的話網頁還是新版。
 
-**第一次上線**建管理員：`sudo schedule-go-run admin create --admin alice`。VM 上的 `admin`、`migrate` 都要用 `sudo schedule-go-run` 執行，直接跑會讀不到密碼。接著照上面的「上線後第一件事」到「允許目標」加目標。
+### 日常指令
 
-其他指令（本文件其他地方寫的 `./admin …`，在 VM 上都這樣打）：
+本文件其他地方寫的 `./admin …`、`./migrate`，在 VM 上都要用 `sudo schedule-go-run` 執行（直接跑讀不到密碼）：
 
 ```bash
 sudo schedule-go-run admin invite [--admin] bob   # 產生邀請連結
 sudo schedule-go-run admin reset-mfa bob          # 手機掉了：清掉 2FA、備用碼、passkey 與所有登入
-```
 
-**Log**：
-- `logs/app.log` 程式自己輪替（每檔 10MB、留 5 份、10 天）。
-- stdout 進獨立的 journal namespace，只保留 14 天、500MB，不影響 VM 上其他服務（`deploy/journald@schedule-go.conf`，需 systemd 245+）。看 log 要加 namespace：
-
-```bash
-journalctl --namespace=schedule-go -u schedule-go -f
 systemctl status schedule-go
+journalctl --namespace=schedule-go -u schedule-go -f   # 看 log 要加 namespace
 curl localhost:8080/healthz
-```
 
-**開關**：
-
-```bash
 sudo systemctl restart schedule-go          # 重啟
 sudo systemctl stop schedule-go             # 停止，重開機後會再啟動
 sudo systemctl disable --now schedule-go    # 停止，重開機也不啟動（再跑一次 deploy.sh 會重新打開）
+
+sudo schedule-go-secrets list                    # 哪些密碼設定了（不顯示內容）
+sudo schedule-go-secrets set POSTGRES_PASSWORD   # 換密碼，之後 sudo systemctl restart schedule-go
+sudo schedule-go-secrets rm TELEGRAM_BOT_TOKEN   # 刪除
 ```
 
-### 每日比對
+### 運作方式
 
-每天早上 9 點（台北時間）比對 7 張表：`users`、`passkeys`、`user_totps`、`recovery_codes`、`allowed_targets`、`tasks`、`task_groups`，跟上次的快照不同就發 Telegram。**沒變也會發，哪天沒收到就是有問題。** 它是獨立的小程式，由 systemd timer 用 root 執行、跑完就結束，服務被駭也關不掉它。
+**腳本做的事**（`deploy.sh` 在本機、`deploy/remote.sh` 在 VM）：編前端與 `server`/`migrate`/`admin`/`audit` → rsync 到 VM → 檢查 systemd 版本、`.env` 與密碼（有問題就停）→ 安裝到 `/opt/schedule-go`（舊的 `server` 備份為 `server.prev`）→ 安裝 systemd 與 journal 設定（`deploy/`）→ 跑 `./migrate` → 重啟 → 等 `/healthz` 通過 → 有設定每日比對就試跑一次。
+
+密碼用 `systemd-creds` 加密存在 `/etc/schedule-go/secrets/`，服務啟動時 systemd 才解密給它。加密金鑰在同一台主機（`/var/lib/systemd/credential.secret`，只有 root 能讀），所以擋得住一般帳號、單獨外流的設定檔，**擋不住 root 或整顆硬碟被拿走**。換一台 VM 時這些檔案搬過去也解不開，要重新輸入，`APP_SECRET` 貼原本那個。
+
+**權限**：服務用專用帳號 `schedule-go` 執行（不能登入、不能 sudo）。程式與 `.env` 歸 root，服務只能寫 `logs/`。
+
+**Log**：
+- `logs/app.log` 程式自己輪替（每檔 10MB、留 5 份、10 天）。
+- stdout 進獨立的 journal namespace，只保留 14 天、500MB，不影響 VM 上其他服務（`deploy/journald@schedule-go.conf`，需 systemd 245+）。查看指令見上面「日常指令」。
+
+## 每日比對
+
+每天早上 9 點（台北時間）比對 7 張表：`users`、`passkeys`、`user_totps`、`recovery_codes`、`allowed_targets`、`tasks`、`task_groups`，跟上次的快照不同就發 Telegram。**沒變也會發，哪天沒收到就是有問題。** 它是獨立的小程式，由 systemd timer 用 root 執行、跑完就結束，服務被駭也關不掉它。只有 VM 部署有，Docker 部署沒有。
 
 設定（第一次部署完、表都建好之後做）：
-
-> 從沒有 `task_groups` 比對的舊版升級：用 DB 管理員執行一次 `GRANT SELECT ON task_groups TO schedule_go_audit;`，否則比對會失敗。
 
 1. 建唯讀 DB 帳號。在有這個 repo、連得到 DB 的電腦上（檔案不會留在 VM），用 DB 管理員執行 `psql -h <DB主機> -U postgres -d <資料庫> -f deploy/audit-role.sql`，再進 `psql` 打 `\password schedule_go_audit` 設密碼。
 2. VM 的 `/opt/schedule-go/.env` 加上 `AUDIT_POSTGRES_USER=schedule_go_audit`。
 3. `sudo schedule-go-secrets init-audit`：輸入 DB 密碼；bot token 按 Enter 就共用主服務的 bot 與聊天室（送到安全通知的 topic）。
 4. 再跑一次 `./deploy.sh`，它會啟用排程。DB 帳號與密碼只設一個，或完全沒有 Telegram 時，部署會停。
-5. `sudo systemctl start schedule-go-audit` 馬上跑一次，建立基準。確認訊息裡的管理員名單正確。
+5. 部署會自動跑一次比對（也可以 `sudo systemctl start schedule-go-audit` 手動跑），第一次是建立基準。確認訊息裡的管理員名單正確。
 
 **共用 bot 的缺點**：直接改 DB 照樣抓得到；但如果是**服務本身**被駭，對方拿得到這隻 bot，能假冒「沒有變動」，也能刪掉真的警告。要擋這個，就另開一隻 bot 和另一個聊天室：`sudo schedule-go-secrets set AUDIT_TELEGRAM_BOT_TOKEN`，並在 `.env` 加 `AUDIT_TELEGRAM_CHAT_ID=…`。
 
@@ -297,9 +295,14 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 - 平常就會自己變的欄位不比（登入時間、連續失敗次數、`updated_at`、passkey 計數器等）。升級版本新增欄位時會通知一行「多了欄位」。
 - 發送成功才換新快照。送不出去或 DB 連不上時每 5 分鐘重試，最多跑 3 次。
 
-只有 VM 部署有每日比對，Docker 部署沒有。
-
 **擋不住的**：root 被拿走；服務被駭後密碼被讀走；直接塞假的 `sessions`；在兩次比對之間改了又改回去。
+
+## 安全性
+
+- **允許目標清單**：`http`/`rpc` 任務只能連到管理員在「設定 → 允許目標」列出的目標，**清單為空時所有任務都會被擋**。格式：`api.example.com`（只含該網域）、`*.example.com`（所有子網域，不含 example.com 本身）比對網址上的主機名稱；`10.0.5.0/24`、`10.0.5.3` 比對實際連到的 IP。雲端 metadata（`169.254.0.0/16`、`fd00:ec2::254`、`100.100.100.200`）、link-local、multicast、`0.0.0.0` **永遠禁止**；本機（`127.0.0.1`）只有清單用 IP 明寫才放行，網域解析到本機一律擋。檢查在實際連線當下對解析後的 IP 進行（不受 DNS rebinding 影響），轉址也會再檢查；移出清單立即生效。建立/修改任務時也會先檢查，不在清單上回 400。
+- **Passkey**：設定 `WEBAUTHN_*` 後，使用者可在「設定 → 帳號」新增 passkey（要先輸入密碼 + 驗證碼），之後登入頁按「用 passkey 登入」即可，不用輸入帳號、密碼與驗證碼（passkey 要求解鎖裝置，所以算完整登入）。管理員重設某人的 2FA 時，他的 passkey 也一起刪除。API：`GET /api/auth/passkey/enabled`、`POST /api/auth/passkey/login/{begin,finish}`（不需登入），`GET /api/auth/passkeys`、`POST /api/auth/passkeys/register/{begin,finish}`、`DELETE /api/auth/passkeys/:id`（需登入）。
+- **登入**：伺服器端 session（登出、停用帳號立即生效），所有帳號強制 TOTP 兩步驟驗證（金鑰以 AES-GCM 加密，備用碼只存 SHA-256），改資料的請求用 `http.CrossOriginProtection` 擋跨站請求。
+- **來源 IP 白名單**：`ALLOWED_CLIENT_IPS`（見環境變數）。被鎖在外面時，清空該變數或加上正確 IP 後重啟即可；`./admin` 直接連資料庫，不受白名單影響。
 
 ## 環境變數 (.env)
 
@@ -307,7 +310,7 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 |---|---|---|
 | `APP_ENV` | 應用程式環境（`development`/`production` 等）。非 `development` 時 gin 用 release 模式、stdout log 改 JSON、預設 `LOG_LEVEL` 為 `info` | `development` |
 | `SERVER_PORT` | Gin 監聽埠（必填） | - |
-| `APP_SECRET` | 應用程式金鑰（必填，至少 32 字元；VM 部署放 `schedule-go-secrets`，不放 `.env`），用來加密 2FA 金鑰；太短或缺少會在啟動時 `log.Fatalf`。更換後所有人的 2FA 失效 | - |
+| `APP_SECRET` | 應用程式金鑰（必填，至少 32 字元；VM 部署放 `schedule-go-secrets`，不放 `.env`），用來加密 2FA 金鑰與請求簽名密鑰；太短或缺少會在啟動時 `log.Fatalf`。更換後所有人的 2FA 失效、簽名密鑰要重填 | - |
 | `SESSION_MAX_AGE` | 登入 session 最長有效秒數，到期要重新登入 | `604800`（7 天） |
 | `COOKIE_SECURE` | session cookie 是否只走 HTTPS。純 http 環境要設 `false` | `true` |
 | `ALLOWED_CLIENT_IPS` | 允許連進來的來源 IP / CIDR（逗號分隔）；網頁與 API 都擋，`/healthz` 不擋。留空 = 不限制。格式錯誤會啟動失敗。被擋時頁面會顯示伺服器看到的 IP | 空 |
@@ -334,7 +337,7 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 - `POST /login`：密碼正確時設定 `session` cookie（`HttpOnly`、`SameSite=Lax`，`Secure` 依 `COOKIE_SECURE`），回傳使用者資料與 `mfa_state`：`need_mfa`（已綁定，接著呼叫 `/mfa/verify`）或 `need_enroll`（還沒綁定，接著走 `/mfa/enroll/*`）。這兩種狀態的 session 只能呼叫下面標「半登入可用」的端點。cookie 只含隨機 token，DB 只存它的 SHA-256。停用的帳號回 401。
 - **鎖定**：同一個「帳號 + 來源 IP」的密碼錯誤與驗證碼錯誤合計 5 次，鎖 15 分鐘（回 429）；兩步驟驗證通過才清零，所以知道密碼也不能靠重新登入換新的猜測次數。別人亂試鎖不到你的 IP。
 - `POST /logout`：刪除這個 session（伺服器端立即失效）。
-- `GET /me`（半登入可用）：目前使用者（含 `is_admin`、`mfa_state`；完整登入時另帶 `recovery_codes_left`）。
+- `GET /me`（半登入可用）：目前使用者（含 `is_admin`、`mfa_state`、`timezone`（排程時區）；完整登入時另帶 `recovery_codes_left`）。
 - `POST /mfa/verify`（半登入可用）：body `{code}`，6 位數驗證碼或備用碼（`xxxxx-xxxxx`，不分大小寫）。成功後換一個新的完整登入 session。同一組驗證碼不能用兩次，備用碼用過即作廢。
 - `POST /mfa/enroll/start`（半登入可用）：產生新的 TOTP 金鑰，回 `{secret, otpauth_url, qr_code}`（`qr_code` 是 PNG data URL）。第一次綁定不需 body；已登入的人換手機重新綁定要帶 `{password, code}`。
 - `POST /mfa/enroll/confirm`（半登入可用）：body `{code}` 確認綁定，回 `{recovery_codes}`（10 組，只顯示一次，舊的作廢）。第一次綁定成功即換成完整登入；綁定（含換手機）成功後，這個帳號其他裝置的登入全部作廢。帳號已綁定時，「第一次綁定」的半登入 session 不能再用（回 409）。
@@ -358,7 +361,7 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 - `PATCH /:id/status`（body 僅需 `{"status": "enabled"|"disabled"}`，只切換啟用狀態）
 - `POST /cron/preview`（body `{schedule}`，回 `{next: [...]}` 未來 5 次執行時間；表達式錯誤回 400；任務表單的排程預覽用）
 - `POST /:id/run`（立即執行，不受排程狀態影響；非同步，立刻回傳 `batch_id`）。body 可選 `{"repeat": 1-1000, "interval_ms": 100-60000}`，預設執行 1 次（每批可重複 1 到 1000 次）；同一任務同時只允許一批（重複觸發回 409），全站同時最多 10 批（超過回 429）。`GET /runs/active` 列出全站進行中的立即執行批次（任何登入者可看，`/executions` 頁頂端也會顯示）；立即執行不會與排程互斥，排程時間到會同時執行。中途某次失敗不會中斷剩下的次數；手動觸發不計入連續失敗門檻，不會誤發通知。
-- `GET /:id/run/:batch_id`（查詢立即執行批次進度：回 `{batch_id, running, logs}`；`running` 為 `false` 時 `logs` 保證已完整；不存在的 batch_id 回 `running=false`、`logs=[]`）
+- `GET /:id/run/:batch_id`（查詢立即執行批次進度：回 `{batch_id, running, completed, logs}`，`logs` 只含最新 100 筆；`running` 為 `false` 時 `logs` 保證已完整；不存在的 batch_id 回 `running=false`、`logs=[]`）
 - `DELETE /:id/run`（取消該任務進行中的批次，立刻中斷正在進行的呼叫與剩餘重試；中斷的那筆記為失敗、錯誤訊息帶 `context canceled`；沒有進行中的批次回 404）
 - `GET /:id/stats`（近 30 天成功率 `success_rate_30d`、平均耗時 `avg_duration_ms_30d`（沒有毫秒耗時資料時為 `null`）、最近 10 次失敗數 `recent_fail_count`；只採計排程觸發的最終結果，即時 SQL 聚合）
 - `created_by`/`updated_by` 由伺服器依登入者填使用者名稱（請求帶的 `user_id` 會被忽略）。使用者名稱是登入帳號，建立後不能改（`PUT /api/users/:id` 帶的 `user_name` 會被忽略）。任務名稱最多 100 字、群組名稱最多 50 字。HTTP 任務的回應本文超過 10 MiB 記為失敗且不重試。
@@ -370,7 +373,9 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
   - `success_status_codes`（僅 http 任務；逗號分隔的狀態碼或類別，如 `200,201,2xx`，最多 100 字元。留空沿用預設：HTTP 400 以下視為成功。有設定時，符合者即成功（可把 `404` 之類設為成功）；不符合者失敗，其中 5xx 仍可重試、其餘不重試）
   - `notify_fail_threshold`（1-20，連續失敗達此次數發一次 Telegram 失敗通知，之後靜音，成功時再發一次恢復通知；0 表示不通知）
 
-**TaskGroup**（`/api/tasks/group`）：`GET /`（可用 `status`/`name`/`sort_field`/`sort_order`/`limit`/`offset`；每筆多帶 `task_count`，含所有狀態的任務數）、`GET /:id`、`POST /`、`PUT /:id`、`DELETE /:id`。群組 `PUT` 成 `disabled` 或 `DELETE`，都會把底下仍為 `enabled` 的任務改成 `disabled` 並取消排程（`DELETE` 回應帶 `deactivated_tasks: [{id, name}]`）；改回 `enabled` 不會自動恢復子任務。刪除群組不會刪任務，只會讓它們的 `group_id` 變 `null`。
+- 簽名欄位：`sign_mode`（`group` 預設／`custom`／`none`）與 `sign`（`{secret, template, algorithm, encoding, headers}`，`custom` 時使用）。`secret` 回應裡是 `******`，送回 `******` 沿用舊值；目標換了就要重填。說明見上面「請求簽名」
+
+**TaskGroup**（`/api/tasks/group`）：`GET /`（可用 `status`/`name`/`sort_field`/`sort_order`/`limit`/`offset`；每筆多帶 `task_count`，含所有狀態的任務數）、`GET /:id`、`POST /`、`PUT /:id`、`DELETE /:id`。群組 `PUT` 成 `disabled` 或 `DELETE`，都會把底下仍為 `enabled` 的任務改成 `disabled` 並取消排程（`DELETE` 回應帶 `deactivated_tasks: [{id, name}]`）；改回 `enabled` 不會自動恢復子任務。刪除群組不會刪任務，只會讓它們的 `group_id` 變 `null`。`POST`／`PUT` 帶 `sign`（群組簽名設定）需要管理員，否則 403；省略代表不變。
 
 **執行紀錄**（`/api/tasks/logs`）：`GET /`（可用 `task_id`/`task_name`/`group_id`/`source`（`cron`/`manual`）/`run_id`/`final_only=true`（只看每次觸發的最終結果）篩選，`limit`/`offset` 分頁，每筆帶 `task.name`/`task.group.name`）、`GET /:id`。刪除任務會連動刪除其紀錄。每筆紀錄的欄位：
 - `source`（`cron`/`manual`，區分是排程自動觸發還是立即執行手動觸發）
@@ -388,13 +393,6 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 
 **安全通知**（送到同一個 Telegram chat，都附 IP）：帳號 + IP 連續輸錯被鎖定、用備用碼通過 2FA、重新綁定 2FA、重新產生備用碼、新增 passkey、改自己的密碼、管理員建立帳號／給管理員權限／重設別人的密碼／重設別人的 2FA、透過邀請建立帳號、建立／修改／啟用停用／刪除任務、把群組存成停用或刪除群組、新增／刪除允許目標。任務通知只寫名稱與目標主機，不寫完整網址（可能帶 token）。每次成功登入、登出、停用/刪除帳號、刪除 passkey 不通知（不會提高風險，或太吵）。`./admin` CLI 的操作不通知（有伺服器權限的人本來就能做任何事），但 VM 上的「每日比對」會列出來。
 
-## 安全性
-
-- **允許目標清單**：`http`/`rpc` 任務只能連到管理員在「設定 → 允許目標」列出的目標，**清單為空時所有任務都會被擋**。格式：`api.example.com`（只含該網域）、`*.example.com`（所有子網域，不含 example.com 本身）比對網址上的主機名稱；`10.0.5.0/24`、`10.0.5.3` 比對實際連到的 IP。雲端 metadata（`169.254.0.0/16`、`fd00:ec2::254`、`100.100.100.200`）、link-local、multicast、`0.0.0.0` **永遠禁止**；本機（`127.0.0.1`）只有清單用 IP 明寫才放行，網域解析到本機一律擋。檢查在實際連線當下對解析後的 IP 進行（不受 DNS rebinding 影響），轉址也會再檢查；移出清單立即生效。建立/修改任務時也會先檢查，不在清單上回 400。
-- **Passkey**：設定 `WEBAUTHN_*` 後，使用者可在「設定 → 帳號」新增 passkey（要先輸入密碼 + 驗證碼），之後登入頁按「用 passkey 登入」即可，不用輸入帳號、密碼與驗證碼（passkey 要求解鎖裝置，所以算完整登入）。管理員重設某人的 2FA 時，他的 passkey 也一起刪除。API：`GET /api/auth/passkey/enabled`、`POST /api/auth/passkey/login/{begin,finish}`（不需登入），`GET /api/auth/passkeys`、`POST /api/auth/passkeys/register/{begin,finish}`、`DELETE /api/auth/passkeys/:id`（需登入）。
-- **登入**：伺服器端 session（登出、停用帳號立即生效），所有帳號強制 TOTP 兩步驟驗證（金鑰以 AES-GCM 加密，備用碼只存 SHA-256），改資料的請求用 `http.CrossOriginProtection` 擋跨站請求。
-- **來源 IP 白名單**：`ALLOWED_CLIENT_IPS`（見環境變數）。被鎖在外面時，清空該變數或加上正確 IP 後重啟即可；`./admin` 直接連資料庫，不受白名單影響。
-
 ## 日誌與追蹤
 
 - `logs/app.log`（`lumberjack` 輪替：10MB/份、保留 5 份、10 天、壓縮）以 **JSON** 格式寫入，可直接用 `jq` 過濾，例如：`jq 'select(.trace_id=="xxxxx")' logs/app.log`。
@@ -403,26 +401,44 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 - 輸出等級由 `LOG_LEVEL` 環境變數控制（見上方環境變數表）。
 - 5xx 錯誤後端不回傳內部錯誤細節（只寫進日誌），前端的錯誤提示會附上 `（trace: xxx）`，回報問題時提供此值即可用上面的 `jq` 指令查到對應日誌。
 
-## 前端
+## 開發
+
+後端：`go run main.go`。前端：
 
 ```bash
 cd web
 npm install
-npm run dev      # 開發伺服器，透過 vite.config.ts 的 proxy 打後端 /api（後端埠設定於 web/.env.development 的 VITE_BACKEND_PORT）
-npm run build    # 產出 web/dist，供 Go 後端同源服務（含 vue-tsc 型別檢查）
+npm run dev          # 開發伺服器，透過 vite.config.ts 的 proxy 打後端 /api（後端埠設定於 web/.env.development 的 VITE_BACKEND_PORT）
+npm run build        # 產出 web/dist，供 Go 後端同源服務（含 vue-tsc 型別檢查）
+npm run build:demo   # Demo 版（假資料，不需要後端）；再用 npx vite preview 查看。main 有改前端時會自動發布到 GitHub Pages
 ```
 
 正式部署只要 `npm run build`，Go 執行檔會直接服務 `web/dist/` 並提供 SPA fallback，不需要 nginx，也不需要 CORS。
 
-**頁面**（左側導覽 4 項）：
+測試：`go test ./...`，涵蓋排程（cron 註冊、HTTP 成功/重試判定、立即執行、取消）、請求簽名、允許目標與連線檢查、登入/2FA/passkey、headers 遮罩、IP 白名單、通知（錯誤訊息不洩漏 token）、路由權限與驗證器。排程相關程式碼可另外跑 `go test -race ./internal/scheduler/...` 檢查併發安全。
 
-| 導覽 | 路徑 | 說明 |
-|---|---|---|
-| 總覽 | `/dashboard` | 全站儀表板（首頁） |
-| 任務 | `/tasks` | 清單，上方是群組篩選（群組的新增/編輯/刪除也在這裡）；勾選後可「刪除所選」（限目前這頁）；篩選條件會同步到網址。新增/編輯是整頁表單 `/tasks/new`、`/tasks/:id/edit`（即時檢查 endpoint 是否在允許清單、預覽未來 5 次執行時間）。詳情 `/tasks/:id`（概覽）與 `/tasks/:id/logs`（該任務的執行紀錄） |
-| 執行紀錄 | `/executions` | 預設只看每次觸發的最終結果，展開可看全部重試嘗試，點開看完整輸出 |
-| 設定 | `/settings/…` | `users` 使用者與邀請（管理員）、`targets` 允許目標、`notify` 通知、`account` 帳號（改密碼、備用碼、換手機、passkey） |
+### 專案結構
 
-使用者列表每列有獨立的「重設密碼」按鈕（編輯對話框不含密碼欄）。舊路徑（`/groups`、`/users`、`/allowed-targets`、`/account`）會自動導向新位置。
+```plaintext
+├── main.go        # 服務進入點
+├── cmd/           # admin（建帳號、邀請、重設 2FA）、migrate（資料庫遷移）、audit（每日比對）
+├── config/        # 讀取設定
+├── internal/
+│   ├── app/         # 依賴組裝
+│   ├── router/      # 路由、服務 web/dist
+│   ├── controllers/ # 處理 API 請求
+│   ├── services/    # 業務邏輯，直接操作 *gorm.DB
+│   ├── models/      # 資料表與請求格式
+│   ├── scheduler/   # cron、執行任務、重試、簽名
+│   ├── middleware/  # 登入、IP 白名單、trace_id
+│   ├── notify/      # Telegram
+│   ├── ssrf/        # 允許目標清單
+│   └── database/    # 資料庫連線
+├── pkg/           # logger、response、驗證器
+├── web/           # Vue 3 前端
+├── deploy/        # VM 部署用的 systemd 設定與腳本
+├── docker/        # 本機開發用的 postgres
+└── docs/          # 截圖
+```
 
-「立即執行」開啟側邊抽屜，換頁後仍會持續輪詢進度，左側導覽會顯示「N 批執行中」。可在導覽列切換淺色/深色主題（記在瀏覽器 `localStorage`）。清單與詳情頁會自動背景刷新（任務清單 120 秒、其餘 30 秒，不蓋 loading），導覽列的開關可關閉，全站共用。
+設計細節與限制見 [`CLAUDE.md`](CLAUDE.md)。

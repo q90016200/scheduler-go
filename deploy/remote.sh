@@ -77,15 +77,28 @@ systemctl restart schedule-go
 
 if [ $audit = 2 ]; then
   systemctl enable --now schedule-go-audit.timer
-  echo "==> 每日比對已啟用。現在就跑一次：sudo systemctl start schedule-go-audit"
+  echo "==> 每日比對已啟用"
 else
   echo "** 還沒設定每日比對，DB 被改不會有人知道（設定方式見 README「每日比對」）"
 fi
 
 PORT=$(envval SERVER_PORT)
+ok=0
 for _ in $(seq 15); do
-  curl -fsS "localhost:$PORT/healthz" >/dev/null 2>&1 && { echo "==> 部署成功 (healthz OK)"; exit 0; }
+  curl -fsS "localhost:$PORT/healthz" >/dev/null 2>&1 && { ok=1; break; }
   sleep 1
 done
-echo "!! healthz 沒過，看: journalctl --namespace=schedule-go -u schedule-go -n 50"
-exit 1
+[ $ok = 1 ] || die "healthz 沒過，看: journalctl --namespace=schedule-go -u schedule-go -n 50"
+echo "==> 部署成功 (healthz OK)"
+
+# 當場跑一次比對：唯讀帳號少了權限（比對多了新的表）之類的問題，不用等到明天才知道
+if [ $audit = 2 ]; then
+  echo "==> 試跑一次每日比對（會發一則 Telegram）"
+  if ! systemctl start schedule-go-audit; then
+    journalctl --namespace=schedule-go -u schedule-go-audit -n 5 --no-pager >&2 || true
+    die "服務已部署好，但每日比對跑不起來。如果上面寫 permission denied，用 DB 管理員執行：
+   GRANT SELECT ON users, passkeys, user_totps, recovery_codes, allowed_targets, tasks, task_groups TO schedule_go_audit;
+   然後 sudo systemctl start schedule-go-audit 再試"
+  fi
+  echo "==> 每日比對 OK"
+fi
