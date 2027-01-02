@@ -1,7 +1,9 @@
 package router
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +16,11 @@ import (
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/scheduler"
 	"github.com/q90016200/scheduler-go/internal/ssrf"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/reflection"
 )
 
 // 任務、群組、立即執行、紀錄與統計走真的路由與 PostgreSQL。子測試共用資料、有先後順序
@@ -228,6 +235,50 @@ func TestTaskFlow(t *testing.T) {
 		d := amy.do("GET", "/dashboard/stats", "", 200)
 		eq(t, "24h 次數 成功率 停用數", []any{d["executions_24h"], d["success_rate_24h"], d["total_tasks_disabled"]}, "[4 75 4]")
 		eq(t, "失敗排行", len(d["top_failing_tasks_24h"].([]any)), 1)
+	})
+
+	sub("gRPC 任務", func(t *testing.T) {
+		lis, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var meta atomic.Value
+		srv := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+			md, _ := metadata.FromIncomingContext(ctx)
+			meta.Store(strings.Join(md.Get("x-token"), ","))
+			return next(ctx, req)
+		}))
+		healthpb.RegisterHealthServer(srv, health.NewServer())
+		reflection.Register(srv)
+		go func() { _ = srv.Serve(lis) }()
+		defer srv.Stop()
+
+		// run 建任務、執行一次，回傳最後一筆紀錄與紀錄數
+		run := func(name, method, payload string) (map[string]any, int) {
+			t.Helper()
+			rpc := amy.do("POST", "/tasks/", body(name, lis.Addr().String(), fmt.Sprintf(`,"type":"rpc","method":%q,"payload":%q,"retry_count":1,"headers":"{\"X-Token\":\"rpc-secret-token\"}"`, method, payload)), 200)["id"].(string)
+			logs := waitBatch(t, rpc, amy.do("POST", "/tasks/"+rpc+"/run", "", 200)["batch_id"].(string))["logs"].([]any)
+			return logs[len(logs)-1].(map[string]any), len(logs)
+		}
+		got, _ := run("rpc-ok", "grpc.health.v1.Health/Check", `{"service":""}`)
+		eq(t, "成功的呼叫", []any{got["status"], got["error_message"]}, "[success ]")
+		if out := fmt.Sprint(got["output"]); !strings.Contains(out, "SERVING") {
+			t.Errorf("output = %s", out)
+		}
+		eq(t, "metadata", meta.Load(), "rpc-secret-token")
+
+		// 方法不存在、payload 錯誤重試也沒用；伺服器回錯誤才重試
+		for _, c := range []struct {
+			name, method, payload string
+			attempts              int
+		}{
+			{"rpc-no-method", "grpc.health.v1.Health/Nope", "", 1},
+			{"rpc-bad-payload", "grpc.health.v1.Health/Check", `{"nope":1}`, 1},
+			{"rpc-server-error", "grpc.health.v1.Health/Check", `{"service":"unknown"}`, 2},
+		} {
+			got, n := run(c.name, c.method, c.payload)
+			eq(t, c.name, []any{got["status"], n}, fmt.Sprint([]any{"failed", c.attempts}))
+		}
 	})
 
 	sub("群組", func(t *testing.T) {

@@ -18,9 +18,10 @@ func (c *client) login(pw string, want int) map[string]any {
 	return c.do("POST", "/auth/login", `{"user_name":"boss","password":"`+pw+`"}`, want)
 }
 
-// code 這個時間點的驗證碼；step 往前後移幾格（每格只能用一次，允許 ±1）
-func code(secret string, step int) string {
-	s, _ := totp.GenerateCode(secret, time.Now().Add(time.Duration(step)*30*time.Second))
+// code base 那一格往前後移 step 格的驗證碼（每格只能用一次，伺服器允許 ±1 格）。
+// base 固定不變：每次都用 time.Now() 的話，CI 慢到跨格時「用過的碼」會變成沒用過的，測試就時好時壞
+func code(secret string, base time.Time, step int) string {
+	s, _ := totp.GenerateCode(secret, base.Add(time.Duration(step)*30*time.Second))
 	return s
 }
 
@@ -36,11 +37,6 @@ func TestAuthFlow(t *testing.T) {
 	if _, err := svc.UserService.CreateUser(models.CreateUserReq{UserName: "boss", Password: testPW, IsAdmin: true}); err != nil {
 		t.Fatal(err)
 	}
-	// waitStep 離換格太近就等一下，免得產生驗證碼與驗證落在不同格
-	if left := 30 - time.Now().Unix()%30; left < 8 {
-		time.Sleep(time.Duration(left) * time.Second)
-	}
-
 	boss := &client{t: t, h: h}
 	boss.login("wrong", 401)
 	boss.do("GET", "/auth/me", "", 401)
@@ -56,7 +52,12 @@ func TestAuthFlow(t *testing.T) {
 	secret, _ := boss.do("POST", "/auth/mfa/enroll/start", "{}", 200)["secret"].(string)
 	boss.do("POST", "/auth/mfa/enroll/confirm", `{"code":"abc"}`, 400)
 	half := boss.cookie
-	recovery, _ := boss.do("POST", "/auth/mfa/enroll/confirm", `{"code":"`+code(secret, -1)+`"}`, 200)["recovery_codes"].([]any)
+	// 綁定用前一格的碼，要立刻送出；之後用 0、+1 格，有 30 秒以上的餘裕
+	if left := 30 - time.Now().Unix()%30; left < 2 {
+		time.Sleep(time.Duration(left) * time.Second)
+	}
+	base := time.Now()
+	recovery, _ := boss.do("POST", "/auth/mfa/enroll/confirm", `{"code":"`+code(secret, base, -1)+`"}`, 200)["recovery_codes"].([]any)
 	if len(recovery) != 10 || boss.cookie == half {
 		t.Fatalf("備用碼 %d 組；session id 有換=%v", len(recovery), boss.cookie != half)
 	}
@@ -71,8 +72,8 @@ func TestAuthFlow(t *testing.T) {
 	}
 	b2.do("GET", "/tasks/", "", 401)
 	b2.do("POST", "/auth/mfa/enroll/start", "{}", 409)
-	b2.do("POST", "/auth/mfa/verify", `{"code":"`+code(secret, -1)+`"}`, 400)
-	b2.do("POST", "/auth/mfa/verify", `{"code":"`+code(secret, 0)+`"}`, 200)
+	b2.do("POST", "/auth/mfa/verify", `{"code":"`+code(secret, base, -1)+`"}`, 400)
+	b2.do("POST", "/auth/mfa/verify", `{"code":"`+code(secret, base, 0)+`"}`, 200)
 	b2.do("GET", "/users/", "", 200)
 	rc := `{"code":"` + strings.ToUpper(recovery[0].(string)) + `"}`
 	b3 := &client{t: t, h: h}
@@ -83,8 +84,8 @@ func TestAuthFlow(t *testing.T) {
 	b4.do("POST", "/auth/mfa/verify", rc, 400)
 
 	// 重新產生備用碼要密碼 + 驗證碼
-	boss.do("POST", "/auth/mfa/recovery-codes", `{"password":"wrong","code":"`+code(secret, 1)+`"}`, 400)
-	boss.do("POST", "/auth/mfa/recovery-codes", `{"password":"`+testPW+`","code":"`+code(secret, 1)+`"}`, 200)
+	boss.do("POST", "/auth/mfa/recovery-codes", `{"password":"wrong","code":"`+code(secret, base, 1)+`"}`, 400)
+	boss.do("POST", "/auth/mfa/recovery-codes", `{"password":"`+testPW+`","code":"`+code(secret, base, 1)+`"}`, 200)
 
 	// 改密碼：其他裝置登出，這台換新的 session 繼續用
 	boss.do("PUT", "/auth/password", `{"old_password":"wrong","new_password":"`+testPW+`2"}`, 400)
@@ -108,7 +109,7 @@ func TestAuthFlow(t *testing.T) {
 	}
 	(&client{t: t, h: h}).do("POST", "/auth/invite/accept", accept, 404)
 	s2, _ := amy.do("POST", "/auth/mfa/enroll/start", "{}", 200)["secret"].(string)
-	amy.do("POST", "/auth/mfa/enroll/confirm", `{"code":"`+code(s2, 0)+`"}`, 200)
+	amy.do("POST", "/auth/mfa/enroll/confirm", `{"code":"`+code(s2, time.Now(), 0)+`"}`, 200)
 	amy.do("GET", "/tasks/", "", 200)
 	amy.do("GET", "/users/", "", 403)
 	amy.do("POST", "/allowed-targets/", `{"pattern":"1.1.1.1"}`, 403)
