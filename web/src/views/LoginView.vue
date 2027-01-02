@@ -69,9 +69,9 @@ function handleVerify() {
   }, '驗證失敗')
 }
 
-async function backToPassword() {
+function backToPassword() {
   code.value = ''
-  await auth.logout()
+  return run(() => auth.logout(), '登出失敗')
 }
 </script>
 

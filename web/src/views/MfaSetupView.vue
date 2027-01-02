@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import MfaEnroll from '../components/MfaEnroll.vue'
 import { useAuthStore } from '../stores/auth'
 
@@ -12,8 +13,12 @@ async function finish() {
 }
 
 async function backToLogin() {
-  await auth.logout()
-  router.push('/login')
+  try {
+    await auth.logout()
+    router.push('/login')
+  } catch (err) {
+    ElMessage.error(`登出失敗：${(err as Error).message}`)
+  }
 }
 </script>
 

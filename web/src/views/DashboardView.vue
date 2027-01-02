@@ -47,7 +47,7 @@ const maxFail = computed(() => Math.max(1, ...(stats.value?.top_failing_tasks_24
         </div>
         <div class="kpi">
           <span class="label">近 24 小時成功率</span>
-          <span class="value">{{ stats.success_rate_24h.toFixed(1) }}%</span>
+          <span class="value">{{ stats.executions_24h ? `${stats.success_rate_24h.toFixed(1)}%` : '-' }}</span>
           <span class="muted">&nbsp;</span>
         </div>
         <div class="kpi" :class="{ alert: stats.currently_failing.length }">

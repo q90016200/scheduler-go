@@ -53,8 +53,8 @@ const rowClass = ({ row }: { row: ExecutionLog }) => (expandable(row) ? '' : 'no
 
 async function onExpand(row: ExecutionLog, expanded: ExecutionLog[]) {
   const id = row.run_id
-  if (!id || !expanded.some((r) => r.id === row.id) || Array.isArray(attempts[id])) return
-  attempts[id] = 'loading'
+  if (!id || !expanded.some((r) => r.id === row.id)) return
+  if (!Array.isArray(attempts[id])) attempts[id] = 'loading' // 每次展開都重抓：還在重試的會多出新的幾次
   try {
     const r = await listExecutionLogs({ run_id: id, sort_field: 'started_at', sort_order: 'asc', limit: 100 })
     attempts[id] = [...r.logs].sort((a, b) => a.attempt_number - b.attempt_number)
@@ -166,7 +166,7 @@ const summary = (r: ExecutionLog) => (r.error_message || r.output || '').replace
         <pre class="box">{{ pretty(selected.output) || '(無)' }}</pre>
       </template>
       <template #footer>
-        <el-button v-if="selected" type="primary" tag="a" :href="`/executions/${selected.id}`" target="_blank">開新頁</el-button>
+        <el-button v-if="selected" type="primary" tag="a" :href="$router.resolve(`/executions/${selected.id}`).href" target="_blank">開新頁</el-button>
       </template>
     </el-drawer>
   </el-card>

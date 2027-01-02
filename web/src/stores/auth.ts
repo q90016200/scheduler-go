@@ -17,7 +17,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       user.value = await getMe()
     } catch {
-      user.value = null
+      // 401 時攔截器已經清掉 user；網路斷一下或 5xx 不代表登出，保留現況
     } finally {
       checked.value = true
     }
@@ -46,11 +46,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout() {
-    try {
-      await apiLogout()
-    } finally {
-      user.value = null
-    }
+    await apiLogout() // 失敗就維持登入中：cookie 還有效，畫面不能假裝已登出
+    user.value = null
   }
 
   return { user, checked, mfaState, isLoggedIn, isAdmin, fetchMe, login, loginWithPasskey, acceptInvite, verifyMfa, logout }

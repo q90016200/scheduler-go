@@ -20,6 +20,8 @@ export const listAllTaskGroups = async () => {
   }
 }
 
+export const getTaskGroup = (id: string) => http.get<unknown, TaskGroup>(`/tasks/group/${id}`)
+
 export const createTaskGroup = (payload: TaskGroupWriteDTO) => http.post<unknown, TaskGroup>('/tasks/group', payload)
 
 export const updateTaskGroup = (id: string, payload: TaskGroupWriteDTO) =>

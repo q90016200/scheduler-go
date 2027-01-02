@@ -179,11 +179,11 @@ async function handleSubmit() {
       :loading="reauthLoading"
       @submit="handleReauth"
     />
-    <el-dialog :model-value="!!newCodes" title="新的備用碼" width="440px" append-to-body @close="newCodes = undefined">
+    <el-dialog :model-value="!!newCodes" title="新的備用碼" width="440px" append-to-body :close-on-click-modal="false" @close="newCodes = undefined">
       <RecoveryCodes v-if="newCodes" :codes="newCodes" />
       <p>舊的備用碼已經全部作廢。</p>
     </el-dialog>
-    <el-dialog :model-value="!!rebindReauth" title="換手機重新綁定" width="480px" append-to-body @close="rebindReauth = undefined">
+    <el-dialog :model-value="!!rebindReauth" title="換手機重新綁定" width="480px" append-to-body :close-on-click-modal="false" @close="rebindReauth = undefined">
       <MfaEnroll v-if="rebindReauth" :reauth="rebindReauth" @done="finishRebind" @failed="rebindReauth = undefined" />
     </el-dialog>
   </div>

@@ -208,7 +208,7 @@ async function handleSubmit() {
   try {
     const t = props.id ? await updateTask(props.id, payload) : await createTask(payload)
     ElMessage.success(props.id ? '任務已更新' : '任務已建立')
-    router.push(`/tasks/${t.id ?? props.id}`)
+    router.replace(`/tasks/${t.id ?? props.id}`) // 取代表單那一頁，詳情按「返回」才不會又回到表單
   } catch (err) {
     ElMessage.error((err as Error).message || '儲存失敗')
   } finally {

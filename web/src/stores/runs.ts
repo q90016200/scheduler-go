@@ -1,6 +1,7 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { cancelRunTask, getRunBatch, runTask } from '../api/tasks'
+import { useAuthStore } from './auth'
 import type { ExecutionLog, RunTaskParams, Task } from '../types'
 
 export interface RunEntry {
@@ -67,24 +68,15 @@ export const useRunsStore = defineStore('runs', () => {
 
   async function start(task: Task, params: RunTaskParams) {
     const r = await runTask(task.id, params)
-    entries.value[r.batch_id] = {
-      batchId: r.batch_id,
-      taskId: task.id,
-      taskName: task.name,
-      repeat: params.repeat,
-      logs: [],
-      completed: 0,
-      finished: false,
-      lostContact: false,
-      cancelling: false,
-    }
     drawerBatchId.value = r.batch_id
-    await track(r.batch_id)
+    await track(r.batch_id, task.id, task.name, params.repeat)
   }
 
-  async function track(batchId: string) {
+  async function track(batchId: string, taskId: string, taskName: string, repeat: number) {
+    entries.value[batchId] = { batchId, taskId, taskName, repeat, logs: [], completed: 0, finished: false, lostContact: false, cancelling: false }
     await poll(batchId)
-    if (!entries.value[batchId]?.finished) timers.set(batchId, setInterval(() => poll(batchId), 1000))
+    const e = entries.value[batchId]
+    if (e && !e.finished) timers.set(batchId, setInterval(() => poll(batchId), 1000))
   }
 
   // 接手別處（其他瀏覽器／重新整理前）開的批次：只輪詢進度，不重複建立
@@ -93,19 +85,20 @@ export const useRunsStore = defineStore('runs', () => {
     drawerBatchId.value = run.batch_id
     drawerOpen.value = true
     if (entries.value[run.batch_id]) return
-    entries.value[run.batch_id] = {
-      batchId: run.batch_id,
-      taskId: run.task_id,
-      taskName: run.task_name,
-      repeat: run.repeat,
-      logs: [],
-      completed: 0,
-      finished: false,
-      lostContact: false,
-      cancelling: false,
-    }
-    await track(run.batch_id)
+    await track(run.batch_id, run.task_id, run.task_name, run.repeat)
   }
+
+  // 登出或登入過期就全部停掉：繼續輪詢會一直收到 401，把正在重新登入（等驗證碼）的人踢回密碼畫面
+  const auth = useAuthStore()
+  watch(
+    () => auth.isLoggedIn,
+    (ok) => {
+      if (ok) return
+      for (const id of [...timers.keys()]) stop(id)
+      entries.value = {}
+      drawerOpen.value = false
+    },
+  )
 
   // 取消後不立刻標記完成：繼續輪詢到 running=false，被取消那次嘗試的紀錄才會出現
   async function cancel(batchId: string) {

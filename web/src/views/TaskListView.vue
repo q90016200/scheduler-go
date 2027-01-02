@@ -54,6 +54,7 @@ const { items: tasks, total, page, pageSize, loading, load, reloadFromFirstPage,
 )
 
 function handleSortChange(e: { prop: string; order: 'ascending' | 'descending' | null }) {
+  clearSelection()
   handleSort(sort, e)
 }
 
@@ -85,7 +86,9 @@ const handleDelete = (task: Task) =>
 
 // 批量刪除只限目前這一頁勾到的；reserve-selection 讓背景刷新不清掉勾選，換頁或改篩選才清
 const table = ref<TableInstance>()
-const selectedTasks = ref<Task[]>([])
+const selectedIds = ref(new Set<string>())
+// 以畫面上的列為準：勾選後被單獨刪掉或刷新時移到別頁的不算
+const selectedTasks = computed(() => tasks.value.filter((t) => selectedIds.value.has(t.id)))
 const deleting = ref(false)
 const clearSelection = () => table.value?.clearSelection()
 watch([() => route.query, page], clearSelection)
@@ -167,7 +170,7 @@ function newTask() {
         </div>
 
         <div>
-          <el-table ref="table" v-loading="loading" :data="tasks" row-key="id" style="width: 100%" :row-class-name="rowClassName" @sort-change="handleSortChange" @selection-change="(v: Task[]) => (selectedTasks = v)">
+          <el-table ref="table" v-loading="loading" :data="tasks" row-key="id" style="width: 100%" :row-class-name="rowClassName" @sort-change="handleSortChange" @selection-change="(v: Task[]) => (selectedIds = new Set(v.map((t) => t.id)))">
             <el-table-column type="selection" width="42" reserve-selection />
             <el-table-column prop="name" label="名稱" sortable="custom" min-width="170">
               <template #default="{ row }">

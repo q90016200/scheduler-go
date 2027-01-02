@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import ResultBar from '../../components/ResultBar.vue'
 import { previewCron } from '../../api/tasks'
 import { describeCron } from '../../utils/cron'
@@ -8,10 +8,12 @@ import type { Task, TaskStats } from '../../types'
 
 const props = defineProps<{ task: Task; stats?: TaskStats }>()
 const next = ref<number[]>([])
+const recentCount = computed(() => props.task.recent_results?.length ?? 0) // 0 = 排程還沒跑過，成功率不能顯示 0%
 
 watch(
-  () => props.task.schedule,
-  (s) =>
+  // next_run_at 變了代表剛跑過一次，清單也要往後移
+  () => [props.task.schedule, props.task.next_run_at] as const,
+  ([s]) =>
     previewCron(s)
       .then((r) => (next.value = r.next))
       .catch(() => (next.value = [])),
@@ -24,7 +26,7 @@ watch(
     <div v-if="stats" class="kpis">
       <div class="kpi">
         <span class="label">近 30 天成功率</span>
-        <span class="value">{{ stats.success_rate_30d.toFixed(1) }}%</span>
+        <span class="value">{{ recentCount ? `${stats.success_rate_30d.toFixed(1)}%` : '-' }}</span>
       </div>
       <div class="kpi">
         <span class="label">近 30 天平均耗時</span>
@@ -32,7 +34,7 @@ watch(
       </div>
       <div class="kpi" :class="{ alert: stats.recent_fail_count > 0 }">
         <span class="label">最近 10 次排程失敗</span>
-        <span class="value">{{ stats.recent_fail_count }} / 10</span>
+        <span class="value">{{ stats.recent_fail_count }} / {{ recentCount }}</span>
       </div>
       <div class="kpi" :class="{ alert: task.consecutive_failures > 0 }">
         <span class="label">目前連續失敗</span>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { Expand, Fold, Histogram, List, Odometer, Setting, SwitchButton, Loading } from '@element-plus/icons-vue'
 import RunDrawer from './components/RunDrawer.vue'
 import { zoneLabel } from './utils/time'
@@ -26,8 +27,12 @@ const nav = [
 ]
 
 async function handleLogout() {
-  await auth.logout()
-  router.push('/login')
+  try {
+    await auth.logout()
+    router.push('/login')
+  } catch (err) {
+    ElMessage.error(`登出失敗，目前仍是登入狀態：${(err as Error).message}`)
+  }
 }
 // 詳情頁（/tasks/:id、/executions/:id、/settings/*）也要讓所屬選單亮起，所以比對第一段路徑
 const section = computed(() => '/' + route.path.split('/')[1])
