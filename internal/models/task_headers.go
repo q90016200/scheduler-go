@@ -38,8 +38,12 @@ var ErrMaskedHeader = errors.New("masked header")
 // RestoreHeaders 把 input 裡值為 HeaderMask 的 header 換回 old 的值。old 為空（新建任務）或沒有這個 key 時回錯
 func RestoreHeaders(input, old string) (string, error) {
 	var in map[string]string
-	if input == "" || json.Unmarshal([]byte(input), &in) != nil {
-		return input, nil // 格式交給 validator / parseHeaders
+	if input == "" {
+		return input, nil
+	}
+	// 執行時解析不了會整包忽略，任務就默默不帶 token，所以存檔時擋
+	if json.Unmarshal([]byte(input), &in) != nil {
+		return "", errors.New(`headers 必須是 {"名稱": "值"} 格式，值要用字串`)
 	}
 	var prev map[string]string
 	_ = json.Unmarshal([]byte(old), &prev)

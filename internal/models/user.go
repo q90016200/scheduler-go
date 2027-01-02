@@ -99,7 +99,7 @@ type AcceptInviteReq struct {
 type UpdateUserReq struct {
 	Password string `json:"password" validate:"omitempty,min=10,max=72"`
 	Status   string `json:"status" validate:"omitempty,oneof=enabled disabled"`
-	IsAdmin  bool   `json:"is_admin"`
+	IsAdmin  *bool  `json:"is_admin"` // 省略 = 不變
 }
 
 type UpdateUserStatusReq struct {

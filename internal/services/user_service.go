@@ -6,6 +6,7 @@ import (
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/rs/xid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ErrLastAdmin 這個動作會讓系統沒有任何啟用中的管理員
@@ -32,7 +33,7 @@ func (s *UserService) ListUsers(name string, limit, offset int) ([]models.User, 
 		return nil, 0, err
 	}
 
-	err := query.Limit(limit).Offset(offset).Find(&users).Error
+	err := query.Order("created_at, id").Limit(limit).Offset(offset).Find(&users).Error
 	return users, total, err
 }
 
@@ -73,7 +74,8 @@ func (s *UserService) CreateUser(input models.CreateUserReq) (*models.User, erro
 func (s *UserService) UpdateUser(id string, input models.UpdateUserReq) (*models.User, error) {
 	var user models.User
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.First(&user, "id = ?", id).Error; err != nil {
+		// 鎖住這一列：下面 Save 會寫回整列，不鎖的話會把同時間本人剛改好的密碼蓋回舊的
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, "id = ?", id).Error; err != nil {
 			return err
 		}
 		killSessions := false
@@ -81,7 +83,9 @@ func (s *UserService) UpdateUser(id string, input models.UpdateUserReq) (*models
 			user.Status = input.Status
 			killSessions = input.Status == models.STATUS_DISABLED
 		}
-		user.IsAdmin = input.IsAdmin
+		if input.IsAdmin != nil {
+			user.IsAdmin = *input.IsAdmin
+		}
 		if input.Password != "" {
 			hashed, err := hashPassword(input.Password)
 			if err != nil {
@@ -141,9 +145,11 @@ func (s *UserService) DeleteUser(id string) error {
 }
 
 // ensureActiveAdmin 在交易裡、變更「之後」檢查還有沒有啟用中的管理員，沒有就回 ErrLastAdmin 讓整筆交易 rollback。
-// ponytail: 兩個管理員同時互相停用時，兩筆交易各自看得到對方還在（READ COMMITTED），有機會兩個都被停用；
-// 真的發生就用 ./admin create --admin 再建一個
+// 先拿交易鎖排隊，兩個管理員同時互相停用時，後到的那筆才看得到前一筆的結果
 func ensureActiveAdmin(tx *gorm.DB) error {
+	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext('schedule-go:last-admin'))").Error; err != nil {
+		return err
+	}
 	var n int64
 	if err := tx.Model(&models.User{}).Where("is_admin = ? AND status = ?", true, models.STATUS_ENABLED).Count(&n).Error; err != nil {
 		return err

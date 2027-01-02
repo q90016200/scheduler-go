@@ -1,47 +1,18 @@
 package main
 
 import (
-	"fmt"
 	"maps"
-	"net"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/q90016200/scheduler-go/internal/testpg"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-// tempPostgres 開一個用完就丟的 PostgreSQL，回傳 DSN；這台機器沒裝就跳過
-func tempPostgres(t *testing.T) string {
-	t.Helper()
-	for _, bin := range []string{"initdb", "pg_ctl"} {
-		if _, err := exec.LookPath(bin); err != nil {
-			t.Skipf("PATH 裡沒有 %s", bin)
-		}
-	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	_ = l.Close()
-	dir := filepath.Join(t.TempDir(), "pg")
-	if out, err := exec.Command("initdb", "-D", dir, "-U", "postgres", "-A", "trust", "--locale=C", "-E", "UTF8").CombinedOutput(); err != nil {
-		t.Fatalf("initdb: %v\n%s", err, out)
-	}
-	t.Cleanup(func() { _ = exec.Command("pg_ctl", "-D", dir, "-m", "immediate", "-w", "stop").Run() })
-	opts := fmt.Sprintf("-p %d -c listen_addresses=127.0.0.1 -c unix_socket_directories=''", port)
-	if err := exec.Command("pg_ctl", "-D", dir, "-w", "-l", dir+".log", "-o", opts, "start").Run(); err != nil {
-		t.Fatalf("pg_ctl start: %v", err)
-	}
-	return fmt.Sprintf("host=127.0.0.1 port=%d user=postgres dbname=postgres sslmode=disable", port)
-}
-
 // 表的擁有者在 public 放同名的假 to_jsonb，比對仍要讀到真資料
 func TestSnapshotIgnoresShadowedFunction(t *testing.T) {
-	dsn := tempPostgres(t)
+	dsn := testpg.DSN(t)
 	owner, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)

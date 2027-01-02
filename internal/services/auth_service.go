@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,10 +45,11 @@ func NewAuthService(db *gorm.DB) *AuthService {
 // 密碼對了不會清掉失敗次數：要等兩步驟驗證也過了（LoginCompleted）才清，
 // 不然知道密碼的人可以「登入 → 猜 4 次驗證碼 → 重新登入」無限循環
 func (s *AuthService) Authenticate(username, password, ip string) (*models.User, error) {
-	key := limiterKey(username, ip)
-	if s.limiter.locked(key) {
+	release, ok := s.BeginAttempt(username, ip)
+	if !ok {
 		return nil, ErrLoginLocked
 	}
+	defer release()
 	user, err := s.checkPassword(username, password)
 	if errors.Is(err, ErrInvalidCredentials) {
 		s.fail(username, ip)
@@ -76,9 +78,10 @@ func (s *AuthService) fail(username, ip string) bool {
 	return true
 }
 
-// MFALocked 是否已因錯太多次被鎖
-func (s *AuthService) MFALocked(username, ip string) bool {
-	return s.limiter.locked(limiterKey(username, ip))
+// BeginAttempt 驗證密碼或驗證碼「之前」先占一個名額，驗證完（失敗要先記 fail）再 release。
+// 只在事前看有沒有被鎖的話，同時送出的一大批請求會在第一次失敗記下來之前全部通過
+func (s *AuthService) BeginAttempt(username, ip string) (release func(), ok bool) {
+	return s.limiter.begin(limiterKey(username, ip))
 }
 
 // LoginCompleted 密碼與兩步驟驗證都通過，清掉失敗次數
@@ -92,10 +95,11 @@ func limiterKey(username, ip string) string {
 
 // VerifyPassword 敏感操作前再確認一次密碼；錯了跟登入失敗算同一個額度
 func (s *AuthService) VerifyPassword(username, password, ip string) error {
-	key := limiterKey(username, ip)
-	if s.limiter.locked(key) {
+	release, ok := s.BeginAttempt(username, ip)
+	if !ok {
 		return ErrLoginLocked
 	}
+	defer release()
 	_, err := s.checkPassword(username, password)
 	if errors.Is(err, ErrInvalidCredentials) {
 		s.fail(username, ip)
@@ -103,10 +107,17 @@ func (s *AuthService) VerifyPassword(username, password, ip string) error {
 	return err
 }
 
+// dummyHash 帳號不存在時也照樣算一次 bcrypt，否則回應時間（1ms 與 60ms）就洩漏了帳號存不存在
+var dummyHash = sync.OnceValue(func() []byte {
+	h, _ := bcrypt.GenerateFromPassword([]byte("dummy"), bcrypt.DefaultCost)
+	return h
+})
+
 func (s *AuthService) checkPassword(username, password string) (*models.User, error) {
 	var user models.User
 	if err := s.db.Where("user_name = ?", username).First(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			_ = bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
 			return nil, ErrInvalidCredentials
 		}
 		return nil, err
@@ -130,6 +141,7 @@ func (s *AuthService) CreateSession(userID, mfaState, ip, userAgent string) (str
 	if len(userAgent) > 255 {
 		userAgent = userAgent[:255]
 	}
+	userAgent = strings.ToValidUTF8(userAgent, "") // 切在字中間或本來就是亂碼，Postgres 會拒收、登入變 500
 	sess := models.Session{
 		ID:        hashToken(token),
 		UserID:    userID,
@@ -216,6 +228,7 @@ type loginLimiter struct {
 
 type loginEntry struct {
 	failures    int
+	inFlight    int // 正在驗證、還不知道結果的次數
 	lockedUntil time.Time
 	lastFail    time.Time
 }
@@ -224,11 +237,26 @@ func newLoginLimiter() *loginLimiter {
 	return &loginLimiter{entries: map[string]*loginEntry{}, now: time.Now}
 }
 
-func (l *loginLimiter) locked(key string) bool {
+func (l *loginLimiter) begin(key string) (release func(), ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e := l.entries[key]
-	return e != nil && l.now().Before(e.lockedUntil)
+	if e == nil {
+		e = &loginEntry{}
+		l.entries[key] = e
+	}
+	if l.now().Before(e.lockedUntil) || e.failures+e.inFlight >= maxLoginFailures {
+		return nil, false
+	}
+	e.inFlight++
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		e.inFlight--
+		if *e == (loginEntry{}) && l.entries[key] == e { // 沒失敗過就不留
+			delete(l.entries, key)
+		}
+	}, true
 }
 
 // fail 記一次失敗，回傳這次是否觸發鎖定
@@ -261,7 +289,7 @@ func (l *loginLimiter) reset(key string) {
 // prune 清掉超過鎖定時間沒有再失敗、也沒在鎖定中的紀錄，避免 map 無限長大
 func (l *loginLimiter) prune(now time.Time) {
 	for k, e := range l.entries {
-		if now.Sub(e.lastFail) > loginLockFor && now.After(e.lockedUntil) {
+		if e.inFlight == 0 && now.Sub(e.lastFail) > loginLockFor && now.After(e.lockedUntil) {
 			delete(l.entries, k)
 		}
 	}

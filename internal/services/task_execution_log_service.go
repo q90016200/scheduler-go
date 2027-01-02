@@ -77,20 +77,6 @@ func (s *TaskExecutionLogService) GetLog(id string) (*models.TaskExecutionLog, e
 	return &l, err
 }
 
-// countStats 一次查詢同時取得符合篩選條件的總筆數與成功筆數（用 FILTER 取代兩條獨立的 COUNT 查詢）
-type countStats struct {
-	Total   int64
-	Success int64
-}
-
-// scanCountStats 對傳入的 query（已套用篩選條件）套用 total/success 兩個聚合欄位
-func scanCountStats(query *gorm.DB) (total, success int64, err error) {
-	var cs countStats
-	err = query.Select("COUNT(*) AS total, COUNT(*) FILTER (WHERE status = ?) AS success", models.EXEC_STATUS_SUCCESS).
-		Scan(&cs).Error
-	return cs.Total, cs.Success, err
-}
-
 // dashboardStatsQuery 統計口徑：只採計排程自動觸發、且是這次觸發最終結果的紀錄，
 // 排除立即執行的手動測試與重試中間過程，避免統計失真；不鎖定單一 task_id
 func (s *TaskExecutionLogService) dashboardStatsQuery() *gorm.DB {
@@ -160,8 +146,10 @@ func (s *TaskExecutionLogService) GetDashboardStats() (*models.DashboardStats, e
 		}
 	}
 
-	total24h, success24h, err := scanCountStats(s.dashboardStatsQuery().Where("created_at >= ?", cutoff))
-	if err != nil {
+	var day struct{ Total, Success int64 }
+	if err := s.dashboardStatsQuery().Where("created_at >= ?", cutoff).
+		Select("COUNT(*) AS total, COUNT(*) FILTER (WHERE status = ?) AS success", models.EXEC_STATUS_SUCCESS).
+		Scan(&day).Error; err != nil {
 		return nil, err
 	}
 
@@ -171,7 +159,7 @@ func (s *TaskExecutionLogService) GetDashboardStats() (*models.DashboardStats, e
 		Where("task_execution_logs.created_at >= ? AND task_execution_logs.status = ?", cutoff, models.EXEC_STATUS_FAILED).
 		Group("tasks.id, tasks.name").
 		Select("tasks.id AS task_id, tasks.name AS task_name, COUNT(*) AS fail_count").
-		Order("fail_count DESC").
+		Order("fail_count DESC, tasks.id").
 		Limit(5).
 		Scan(&topFailing).Error; err != nil {
 		return nil, err
@@ -181,6 +169,7 @@ func (s *TaskExecutionLogService) GetDashboardStats() (*models.DashboardStats, e
 	if err := s.db.Model(&models.Task{}).
 		Where("consecutive_failures > 0").
 		Select("id AS task_id, name AS task_name").
+		Order("name, id").
 		Scan(&currentlyFailing).Error; err != nil {
 		return nil, err
 	}
@@ -188,12 +177,12 @@ func (s *TaskExecutionLogService) GetDashboardStats() (*models.DashboardStats, e
 	stats := &models.DashboardStats{
 		TotalTasksEnabled:  enabled,
 		TotalTasksDisabled: disabled,
-		Executions24h:      total24h,
+		Executions24h:      day.Total,
 		TopFailingTasks24h: topFailing,
 		CurrentlyFailing:   currentlyFailing,
 	}
-	if total24h > 0 {
-		stats.SuccessRate24h = float64(success24h) / float64(total24h) * 100
+	if day.Total > 0 {
+		stats.SuccessRate24h = float64(day.Success) / float64(day.Total) * 100
 	}
 	return stats, nil
 }

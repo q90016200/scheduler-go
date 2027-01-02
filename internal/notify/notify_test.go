@@ -21,3 +21,14 @@ func TestDoErrorOmitsURL(t *testing.T) {
 		t.Fatalf("錯誤訊息洩漏密鑰: %v", err)
 	}
 }
+
+// 回歸：對方回一大段錯誤時，失敗通知不能因為超過 Telegram 4096 字上限或非法 UTF-8 而整則被拒收
+func TestClip(t *testing.T) {
+	got := clip(strings.Repeat("錯", 5000) + "\xff")
+	if n := len([]rune(got)); n != 1001 {
+		t.Fatalf("長度 %d", n)
+	}
+	if clip("a\xffb") != "a\uFFFDb" {
+		t.Fatal("非法 UTF-8 沒換掉")
+	}
+}

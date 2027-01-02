@@ -44,7 +44,7 @@ func TestRunnerAttemptRedacts(t *testing.T) {
 	echo := func(*CronScheduler, context.Context, *models.Task, map[string]string) (string, string, string, bool) {
 		return models.EXEC_STATUS_FAILED, "got " + secret, "bad " + secret, true
 	}
-	status, output, errMsg, retryable := redactedAttempt(echo, map[string]string{"Authorization": secret})(newTestScheduler(), context.Background(), &models.Task{})
+	status, output, errMsg, retryable := signedAttempt(echo, map[string]string{"Authorization": secret})(newTestScheduler(), context.Background(), &models.Task{})
 	if status != models.EXEC_STATUS_FAILED || !retryable ||
 		output != "got [已遮住:Authorization]" || errMsg != "bad [已遮住:Authorization]" {
 		t.Errorf("got %q %q %q %v", status, output, errMsg, retryable)

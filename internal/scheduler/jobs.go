@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,7 +31,12 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// SyncTask 讓任務的 cron 排程與 DB 目前的狀態一致：enabled 就（重新）註冊，
+// SyncTask 同步單一任務的排程，見 SyncTasks
+func SyncTask(cs *CronScheduler, taskID string) error {
+	return SyncTasks(cs, []string{taskID})
+}
+
+// SyncTasks 讓任務的 cron 排程與 DB 目前的狀態一致：enabled 就（重新）註冊，
 // 不存在或非 enabled 就移除既有 entry。所有會改動任務狀態的 mutator 都在 DB commit 之後呼叫它，
 // 每分鐘 poller 也用它補齊／清掉與 DB 不一致的 entry，把「改完狀態要同步排程」收斂在這一處。
 //
@@ -38,25 +44,10 @@ import (
 // 所以鎖內讀到的一定是不早於該次 commit 的最新狀態；若在鎖外先讀、再拿鎖套用，
 // 讀與套用之間別的請求可能已把任務停用／刪除並完成 Sync，這裡就會用舊快照把已停用的任務復活。
 // 代價：NextRunAts 共用 cs.mu，可能要排在一次 DB round trip 之後。
-// 查 DB 失敗（非 RecordNotFound）直接回錯、不動既有 entry。
-func SyncTask(cs *CronScheduler, taskID string) error {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	var task models.Task
-	err := cs.db.First(&task, "id = ?", taskID).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return cs.applyLocked(taskID, nil)
-	}
-	if err != nil {
-		return err
-	}
-	return cs.applyLocked(taskID, &task)
-}
-
-// SyncTasks 是 SyncTask 的批次版：持 cs.mu 一次、一條 SELECT ... IN 讀回整批任務，再逐筆 applyLocked
-// （DB 找不到的 id 傳 nil，等同任務已不存在）。讀 DB 仍在鎖內，race guard 與 SyncTask 相同。
-// 個別任務 apply 失敗不中斷其他筆，錯誤以 errors.Join 合併回傳；整批查 DB 失敗則直接回錯、不動既有 entry。
+//
+// 查 DB 失敗時移除這批任務的 entry 再回錯：reconcile 只比對 id，留著舊 entry 它就看不出差異，
+// 舊設定會一直跑到重啟；移除後最慢一分鐘就會用新設定補回來。
+// 個別任務 apply 失敗不中斷其他筆，錯誤以 errors.Join 合併回傳。
 func SyncTasks(cs *CronScheduler, ids []string) error {
 	if len(ids) == 0 {
 		return nil
@@ -66,6 +57,9 @@ func SyncTasks(cs *CronScheduler, ids []string) error {
 
 	var tasks []models.Task
 	if err := cs.db.Where("id IN ?", ids).Find(&tasks).Error; err != nil {
+		for _, id := range ids {
+			cs.removeLocked(id)
+		}
 		return err
 	}
 	byID := make(map[string]*models.Task, len(tasks))
@@ -420,7 +414,7 @@ func (cs *CronScheduler) doHTTPAttempt(ctx context.Context, task *models.Task, h
 		return models.EXEC_STATUS_FAILED, "", fmt.Sprintf("回應內容超過 %d MiB 上限", maxResponseBodyBytes>>20), false
 	}
 	if err != nil {
-		return models.EXEC_STATUS_FAILED, "", err.Error(), true
+		return models.EXEC_STATUS_FAILED, "", httpErrMsg(err), true
 	}
 	// 任務有自訂成功狀態碼時以它為準；不符合時仍沿用 5xx 可重試、其餘不可重試的分類
 	if task.SuccessStatusCodes != "" {
@@ -437,6 +431,19 @@ func (cs *CronScheduler) doHTTPAttempt(ctx context.Context, task *models.Task, h
 		return models.EXEC_STATUS_FAILED, string(resp.Body()), fmt.Sprintf("http %d", resp.StatusCode()), false
 	}
 	return models.EXEC_STATUS_SUCCESS, string(resp.Body()), "", false
+}
+
+// httpErrMsg *url.Error 含完整網址（query 可能有 token），而錯誤訊息會進 Telegram，只留主機
+func httpErrMsg(err error) string {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err.Error()
+	}
+	host := ""
+	if u, perr := url.Parse(ue.URL); perr == nil {
+		host = u.Host
+	}
+	return fmt.Sprintf("%s %s: %v", ue.Op, host, ue.Err)
 }
 
 // ErrSchedulerClosed 排程器已 Stop：RunTaskNow 不再開新批次（controller 回 503），也不再建立新的 gRPC 連線

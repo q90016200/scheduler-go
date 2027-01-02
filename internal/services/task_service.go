@@ -204,7 +204,7 @@ func taskFromReq(id string, input models.CreateTaskReq, userName string) *models
 func checkTaskTarget(ctx context.Context, taskType, endpoint, headers string) error {
 	if taskType == "http" {
 		var m map[string]string
-		_ = json.Unmarshal([]byte(headers), &m) // 格式交給 validator / parseHeaders
+		_ = json.Unmarshal([]byte(headers), &m) // 格式由 RestoreHeaders 檢查
 		if err := models.CheckHostHeader(m); err != nil {
 			return badInput{err}
 		}
@@ -279,13 +279,23 @@ var taskUpdatableColumns = []string{
 	"notify_fail_threshold",
 }
 
+// streakForThreshold 改通知門檻後的連續失敗數。通知只在「剛好等於門檻」時發，
+// 還沒通知過就把門檻調到目前次數以下（例如已失敗 5 次才設 3）會永遠等不到，所以退到門檻前一次，下次失敗就通知
+func streakForThreshold(streak, oldThreshold, newThreshold int) int {
+	notified := oldThreshold > 0 && streak >= oldThreshold
+	if newThreshold > 0 && streak >= newThreshold && !notified {
+		return newThreshold - 1
+	}
+	return streak
+}
+
 func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq, userName string) (*models.Task, error) {
 	if err := checkTaskTarget(context.Background(), input.Type, input.EndPoint, input.Headers); err != nil {
 		return nil, err
 	}
 	// 回應裡的 headers 值是遮罩過的；送回遮罩值 = 沿用舊值
 	var old models.Task
-	if err := s.db.Select(append([]string{"type", "endpoint", "headers", "sign_mode"}, signColumns...)).First(&old, "id = ?", id).Error; err != nil {
+	if err := s.db.Select(append([]string{"type", "endpoint", "headers", "sign_mode", "notify_fail_threshold", "consecutive_failures"}, signColumns...)).First(&old, "id = ?", id).Error; err != nil {
 		return nil, err
 	}
 	// 換了目標就不能沿用：否則不知道 token 的人也能把它轉送到自己的機器
@@ -307,6 +317,10 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq, userName
 	cols := slices.Concat(taskUpdatableColumns, []string{"sign_mode"}, signColumns)
 	if input.Status == "" {
 		cols = slices.DeleteFunc(cols, func(c string) bool { return c == "status" })
+	}
+	if n := streakForThreshold(old.ConsecutiveFailures, old.NotifyFailThreshold, task.NotifyFailThreshold); n != old.ConsecutiveFailures {
+		task.ConsecutiveFailures = n
+		cols = append(cols, "consecutive_failures")
 	}
 	result := s.db.Model(&models.Task{}).Where("id = ?", id).Select(cols).Updates(task)
 	if result.Error != nil {
@@ -428,6 +442,8 @@ func (s *TaskService) DeleteTask(id string) (*models.Task, error) {
 	}
 
 	s.syncTasks([]string{id})
+	// 進行中的立即執行也要停，否則會繼續打已刪除的目標（最多 1000 次），紀錄還因外鍵寫不進去
+	_ = s.CancelRunNow(id)
 
 	return &task, nil
 }

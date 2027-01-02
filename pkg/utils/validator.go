@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
@@ -56,9 +57,17 @@ func MatchStatusCode(spec string, code int) (bool, error) {
 	return false, nil
 }
 
+// ParseCron 等同排程器用的 cron.ParseStandard，多擋一種會讓它 panic 的輸入：有時區但後面沒有空白（打到一半的 CRON_TZ=Asia/Tokyo）
+func ParseCron(spec string) (cron.Schedule, error) {
+	if (strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) && !strings.Contains(spec, " ") {
+		return nil, errors.New("時區後面要空一格再接 cron 表達式")
+	}
+	return cron.ParseStandard(spec)
+}
+
 // checkCronExpr 驗證欄位是否為合法的標準 cron 表達式（與 scheduler 實際使用的解析器一致）
 func checkCronExpr(fl validator.FieldLevel) bool {
-	_, err := cron.ParseStandard(fl.Field().String())
+	_, err := ParseCron(fl.Field().String())
 	return err == nil
 }
 

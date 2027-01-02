@@ -1,12 +1,9 @@
 package scheduler
 
 import (
-	"context"
 	"encoding/json"
 	"slices"
 	"strings"
-
-	"github.com/q90016200/scheduler-go/internal/models"
 )
 
 // minRedactLen 比這短的 header 值不遮，避免誤換到一般文字
@@ -59,13 +56,4 @@ func headerRedactor(headers map[string]string) func(string) string {
 		args = append(args, p.secret, p.label)
 	}
 	return strings.NewReplacer(args...).Replace
-}
-
-// redactedAttempt 包住單次嘗試，讓 output 與 errMsg 離開前（寫紀錄、發通知）就先遮過
-func redactedAttempt(attempt attempter, headers map[string]string) func(*CronScheduler, context.Context, *models.Task) (string, string, string, bool) {
-	redact := headerRedactor(headers)
-	return func(cs *CronScheduler, ctx context.Context, task *models.Task) (string, string, string, bool) {
-		status, output, errMsg, retryable := attempt(cs, ctx, task, headers)
-		return status, redact(output), redact(errMsg), retryable
-	}
 }

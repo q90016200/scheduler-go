@@ -215,10 +215,12 @@ func (ctrl *AuthController) MFAEnrollConfirmHandler(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	if ctrl.services.AuthService.MFALocked(sess.User.UserName, c.ClientIP()) {
+	release, ok := ctrl.services.AuthService.BeginAttempt(sess.User.UserName, c.ClientIP())
+	if !ok {
 		response.Fail(c, http.StatusTooManyRequests, "嘗試次數過多，請 15 分鐘後再試", nil)
 		return
 	}
+	defer release()
 	codes, err := ctrl.services.MFAService.ConfirmEnroll(sess, req.Code)
 	if errors.Is(err, services.ErrAlreadyEnrolled) {
 		ctrl.dropSession(c, sess)
@@ -284,10 +286,12 @@ func (ctrl *AuthController) reauth(c *gin.Context, sess *models.Session) bool {
 // checkMFA 驗證 TOTP 或備用碼；錯誤次數跟密碼錯誤共用「帳號 + IP」額度，鎖住時把這個 session 也刪掉
 func (ctrl *AuthController) checkMFA(c *gin.Context, sess *models.Session, code string) bool {
 	auth, ip := ctrl.services.AuthService, c.ClientIP()
-	if auth.MFALocked(sess.User.UserName, ip) {
+	release, ok := auth.BeginAttempt(sess.User.UserName, ip)
+	if !ok {
 		response.Fail(c, http.StatusTooManyRequests, "嘗試次數過多，請 15 分鐘後再試", nil)
 		return false
 	}
+	defer release()
 	recovery, err := ctrl.services.MFAService.Verify(sess.UserID, code)
 	if errors.Is(err, services.ErrInvalidMFACode) {
 		if auth.MFAFailed(sess.User.UserName, ip) {

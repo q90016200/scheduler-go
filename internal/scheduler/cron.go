@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/go-resty/resty/v2"
 	"github.com/jhump/protoreflect/desc"
@@ -9,10 +10,13 @@ import (
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/ssrf"
 	"github.com/q90016200/scheduler-go/pkg/logger"
+	"github.com/q90016200/scheduler-go/pkg/utils"
 	"github.com/robfig/cron/v3"
 	"google.golang.org/grpc"
 	"gorm.io/gorm"
+	"maps"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -77,7 +81,20 @@ func newSSRFGuardedRestyClient() *resty.Client {
 	// 不在 client 上設 timeout：逾時由每次嘗試的 context（task.TimeoutSeconds）決定，
 	// 否則 http.Client.Timeout 會先截斷超過 10 秒的任務
 	// 關掉 resty 預設的 cookie jar：client 是全部任務共用的，否則 A 任務的登入 cookie 會被 B 任務帶出去
-	return resty.New().SetCookieJar(nil).SetTransport(transport).SetResponseBodyLimit(maxResponseBodyBytes)
+	return resty.New().SetCookieJar(nil).SetTransport(transport).SetRedirectPolicy(resty.RedirectPolicyFunc(redirectPolicy)).SetResponseBodyLimit(maxResponseBodyBytes)
+}
+
+// redirectPolicy 最多 10 次（同標準庫）。轉到別的主機就拿掉任務帶的 header：標準庫只拿掉 Authorization 與 Cookie，
+// X-Api-Key、簽名、Referer（上一站的完整網址）會跟著送到對方指定的主機。每一跳的 header 都是從第一個請求複製的，所以跟 via[0] 比
+func redirectPolicy(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("轉址超過 10 次")
+	}
+	from, to := strings.ToLower(via[0].URL.Hostname()), strings.ToLower(req.URL.Hostname())
+	if to != from && !strings.HasSuffix(to, "."+from) {
+		maps.DeleteFunc(req.Header, func(k string, _ []string) bool { return k == "Referer" || !plainHeaders[strings.ToLower(k)] })
+	}
+	return nil
 }
 
 // jobCount 持鎖回傳目前已註冊的 cron job 數量
@@ -226,9 +243,9 @@ func (cs *CronScheduler) StopCronScheduler() {
 	cs.closeRPCConns()
 }
 
-// NextRuns 從 from 起算 schedule 的下 n 次執行時間（unix 秒）。用與排程器相同的 cron.ParseStandard（含 CRON_TZ=）
+// NextRuns 從 from 起算 schedule 的下 n 次執行時間（unix 秒）。解析器與排程器相同（含 CRON_TZ=）
 func NextRuns(schedule string, from time.Time, n int) ([]int64, error) {
-	sched, err := cron.ParseStandard(schedule)
+	sched, err := utils.ParseCron(schedule)
 	if err != nil {
 		return nil, err
 	}

@@ -2,9 +2,6 @@ package services
 
 import (
 	"bytes"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -17,7 +14,6 @@ import (
 
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
-	"github.com/q90016200/scheduler-go/config"
 	"github.com/q90016200/scheduler-go/internal/models"
 	"gorm.io/gorm"
 )
@@ -67,7 +63,7 @@ func (s *MFAService) StartEnroll(sess *models.Session) (*EnrollInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	enc, err := encryptSecret(key.Secret())
+	enc, err := models.EncryptTOTPSecret(key.Secret())
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +91,7 @@ func (s *MFAService) ConfirmEnroll(sess *models.Session, code string) ([]string,
 	if sess.PendingTOTP == "" {
 		return nil, ErrInvalidMFACode
 	}
-	secret, err := decryptSecret(sess.PendingTOTP)
+	secret, err := models.DecryptTOTPSecret(sess.PendingTOTP)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +153,7 @@ func (s *MFAService) verifyTOTP(userID, code string) error {
 		}
 		return err
 	}
-	secret, err := decryptSecret(row.SecretEnc)
+	secret, err := models.DecryptTOTPSecret(row.SecretEnc)
 	if err != nil {
 		return err
 	}
@@ -276,46 +272,4 @@ func isDigits(s string) bool {
 		}
 	}
 	return true
-}
-
-// mfaKey 從 APP_SECRET 用 HKDF 推導 AES-256 金鑰；換 APP_SECRET 等於所有人的 2FA 都失效
-func mfaKey() ([]byte, error) {
-	return hkdf.Key(sha256.New, []byte(config.AppConfig.AppSecret), nil, "schedule-go totp secret", 32)
-}
-
-func encryptSecret(plain string) (string, error) {
-	key, err := mfaKey()
-	if err != nil {
-		return "", err
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", err
-	}
-	gcm, err := cipher.NewGCMWithRandomNonce(block)
-	if err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(gcm.Seal(nil, nil, []byte(plain), nil)), nil
-}
-
-func decryptSecret(enc string) (string, error) {
-	raw, err := base64.StdEncoding.DecodeString(enc)
-	if err != nil {
-		return "", err
-	}
-	key, err := mfaKey()
-	if err != nil {
-		return "", err
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", err
-	}
-	gcm, err := cipher.NewGCMWithRandomNonce(block)
-	if err != nil {
-		return "", err
-	}
-	plain, err := gcm.Open(nil, nil, raw, nil)
-	return string(plain), err
 }

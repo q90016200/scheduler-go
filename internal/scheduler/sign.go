@@ -98,19 +98,19 @@ func signHeaders(cfg *models.SignConfig, task *models.Task, parsed map[string]st
 	return all, secret, nil
 }
 
-// signedAttempt 每次嘗試（含重試）重算簽名，timestamp 才不會過期
+// signedAttempt 包住單次嘗試：每次（含重試）重算簽名，timestamp 才不會過期；
+// output 與 errMsg 離開前（寫紀錄、發通知）先遮掉 header 值
 func signedAttempt(attempt attempter, headers map[string]string) func(*CronScheduler, context.Context, *models.Task) (string, string, string, bool) {
 	return func(cs *CronScheduler, ctx context.Context, task *models.Task) (string, string, string, bool) {
 		cfg, err := cs.signConfig(ctx, task)
 		if err != nil { // 寧可失敗也不送出沒簽名的請求
 			return models.EXEC_STATUS_FAILED, "", "簽名失敗: " + err.Error(), true
 		}
-		if cfg == nil {
-			return redactedAttempt(attempt, headers)(cs, ctx, task)
-		}
-		all, secret, err := signHeaders(cfg, task, headers, time.Now())
-		if err != nil {
-			return models.EXEC_STATUS_FAILED, "", "簽名失敗: " + err.Error(), false
+		all, secret := headers, map[string]string{}
+		if cfg != nil {
+			if all, secret, err = signHeaders(cfg, task, headers, time.Now()); err != nil {
+				return models.EXEC_STATUS_FAILED, "", "簽名失敗: " + err.Error(), false
+			}
 		}
 		status, output, errMsg, retryable := attempt(cs, ctx, task, all)
 		maps.Copy(secret, headers)

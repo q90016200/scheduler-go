@@ -7,6 +7,7 @@ import (
 
 	"github.com/pquerna/otp/totp"
 	"github.com/q90016200/scheduler-go/config"
+	"github.com/q90016200/scheduler-go/internal/models"
 )
 
 func TestMatchTOTP(t *testing.T) {
@@ -35,20 +36,20 @@ func TestMatchTOTP(t *testing.T) {
 
 func TestEncryptSecretRoundTrip(t *testing.T) {
 	config.AppConfig.AppSecret = "test-secret-0123456789abcdef-0123456789"
-	enc, err := encryptSecret("JBSWY3DPEHPK3PXP")
+	enc, err := models.EncryptTOTPSecret("JBSWY3DPEHPK3PXP")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if enc == "JBSWY3DPEHPK3PXP" {
 		t.Fatal("沒有加密")
 	}
-	got, err := decryptSecret(enc)
+	got, err := models.DecryptTOTPSecret(enc)
 	if err != nil || got != "JBSWY3DPEHPK3PXP" {
 		t.Fatalf("解不回來：%q %v", got, err)
 	}
 	// 換了 APP_SECRET 就解不開（不會解出錯的東西）
 	config.AppConfig.AppSecret = "another-secret-0123456789abcdef-012345"
-	if _, err := decryptSecret(enc); err == nil {
+	if _, err := models.DecryptTOTPSecret(enc); err == nil {
 		t.Fatal("換金鑰後應該解不開")
 	}
 }

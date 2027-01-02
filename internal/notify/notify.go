@@ -17,7 +17,16 @@ const timeFmt = "2006-01-02 15:04:05"
 
 // TaskFailed 排程任務連續失敗達門檻
 func TaskFailed(taskID, taskName string, failures int, errMsg string) {
-	send(taskTopic(), fmt.Sprintf("❌ 任務失敗：%s (#%s)\n連續失敗 %d 次\n時間：%s\n錯誤：%s", taskName, shortID(taskID), failures, time.Now().Format(timeFmt), errMsg))
+	send(taskTopic(), fmt.Sprintf("❌ 任務失敗：%s (#%s)\n連續失敗 %d 次\n時間：%s\n錯誤：%s", taskName, shortID(taskID), failures, time.Now().Format(timeFmt), clip(errMsg)))
+}
+
+// clip 錯誤訊息可能是對方回的整段 stack trace；Telegram 一則上限 4096 字、也不收非法 UTF-8，超過會整則被拒收
+func clip(s string) string {
+	r := []rune(strings.ToValidUTF8(s, "\uFFFD"))
+	if len(r) > 1000 {
+		return string(r[:1000]) + "…"
+	}
+	return string(r)
 }
 
 // TaskRecovered 發過失敗通知的任務又成功了
