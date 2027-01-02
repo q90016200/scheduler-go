@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/ssrf"
@@ -22,7 +23,8 @@ func (badInput) Is(target error) bool { return target == ErrBadInput }
 var ErrInvalidPattern = errors.New("invalid pattern")
 
 type AllowedTargetService struct {
-	db *gorm.DB
+	db       *gorm.DB
+	reloadMu sync.Mutex
 }
 
 func NewAllowedTargetService(db *gorm.DB) *AllowedTargetService {
@@ -91,7 +93,11 @@ func (s *AllowedTargetService) Delete(id string) (*models.AllowedTarget, error) 
 
 // Reload 從 DB 重新載入清單到 ssrf（啟動時、每次改動後呼叫）。
 // ponytail: 存在記憶體，只有這個服務會改清單；本服務只能跑一台，所以不需要跨程序同步
+//
+// 讀 DB 與套用要在同一把鎖裡：兩個管理員同時改時，先讀到的舊清單才不會最後套用，讓已刪除的目標繼續放行
 func (s *AllowedTargetService) Reload() error {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
 	var patterns []string
 	if err := s.db.Model(&models.AllowedTarget{}).Pluck("pattern", &patterns).Error; err != nil {
 		return err

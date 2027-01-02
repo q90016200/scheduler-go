@@ -201,18 +201,18 @@ func (s *PasskeyService) BeginLogin() (*protocol.CredentialAssertion, error) {
 	return assertion, nil
 }
 
-// FinishLogin 驗證簽章，回傳登入的使用者（只認啟用中的帳號），並更新憑證的計數器
-func (s *PasskeyService) FinishLogin(body []byte) (*models.User, error) {
+// FinishLogin 驗證簽章，回傳登入的使用者（只認啟用中的帳號）與用的 passkey id，並更新憑證的計數器
+func (s *PasskeyService) FinishLogin(body []byte) (*models.User, string, error) {
 	if s.wa == nil {
-		return nil, ErrPasskeyDisabled
+		return nil, "", ErrPasskeyDisabled
 	}
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(body)
 	if err != nil {
-		return nil, ErrPasskeyFailed
+		return nil, "", ErrPasskeyFailed
 	}
 	p, ok := s.take(parsed.Response.CollectedClientData.Challenge)
 	if !ok || p.userID != "" {
-		return nil, ErrPasskeyFailed
+		return nil, "", ErrPasskeyFailed
 	}
 	var pu *passkeyUser
 	handler := func(_, userHandle []byte) (webauthn.User, error) {
@@ -225,26 +225,27 @@ func (s *PasskeyService) FinishLogin(body []byte) (*models.User, error) {
 	}
 	cred, err := s.wa.ValidateDiscoverableLogin(handler, p.data, parsed)
 	if err != nil {
-		return nil, ErrPasskeyFailed
+		return nil, "", ErrPasskeyFailed
 	}
 	// 計數器倒退 = 這把金鑰可能被複製了，拒絕
 	if cred.Authenticator.CloneWarning {
-		return nil, ErrPasskeyFailed
+		return nil, "", ErrPasskeyFailed
 	}
 	raw, err := json.Marshal(cred)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	id := base64.RawURLEncoding.EncodeToString(cred.ID)
 	res := s.db.Model(&models.Passkey{}).
-		Where("id = ? AND user_id = ?", base64.RawURLEncoding.EncodeToString(cred.ID), pu.user.ID).
+		Where("id = ? AND user_id = ?", id, pu.user.ID).
 		Updates(map[string]any{"credential": string(raw), "last_used_at": time.Now().Unix()})
 	if res.Error != nil {
-		return nil, res.Error
+		return nil, "", res.Error
 	}
 	if res.RowsAffected == 0 { // 驗證途中被刪掉了
-		return nil, ErrPasskeyFailed
+		return nil, "", ErrPasskeyFailed
 	}
-	return pu.user, nil
+	return pu.user, id, nil
 }
 
 func (s *PasskeyService) List(userID string) ([]models.Passkey, error) {

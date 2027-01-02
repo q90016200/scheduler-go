@@ -197,18 +197,28 @@ func RunTaskNow(cs *CronScheduler, task *models.Task, repeat int, intervalMs int
 	cs.runBatches[task.ID] = runBatch{id: batchID, taskID: task.ID, startedAt: time.Now(), repeat: repeat, completed: completed, cancel: cancel}
 	cs.batchWG.Add(1)
 	cs.runBatchesMu.Unlock()
+	finish := func() {
+		cancel()
+		cs.runBatchesMu.Lock()
+		delete(cs.runBatches, task.ID)
+		cs.runBatchesMu.Unlock()
+		cs.batchWG.Done()
+	}
+
+	// 登記之後、送出第一次呼叫之前，確認任務還在：呼叫端讀到任務後它可能剛被刪掉。
+	// 刪除是「先刪 DB 再取消批次」，所以不是這裡看到它不在，就是刪除那邊取消得到這一批
+	if cs.db != nil {
+		if err := cs.db.Select("id").First(&models.Task{}, "id = ?", task.ID).Error; err != nil {
+			finish()
+			return "", err
+		}
+	}
 
 	go func() {
-		defer cs.batchWG.Done()
 		// 順序保證：logExecution 是同步寫入，runOnce 回傳時該次的紀錄都已 commit；
 		// 這個 defer 一定在迴圈（含所有 runOnce）結束之後才執行，所以「從 runBatches 消失」
 		// 必定晚於「最後一筆紀錄寫入完成」。IsBatchRunning 回 false 之後再查 logs 就保證完整。
-		defer func() {
-			cancel()
-			cs.runBatchesMu.Lock()
-			delete(cs.runBatches, task.ID)
-			cs.runBatchesMu.Unlock()
-		}()
+		defer finish()
 		for i := 0; i < repeat; i++ {
 			if i > 0 {
 				select {

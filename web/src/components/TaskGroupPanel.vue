@@ -7,7 +7,7 @@ import StatusSwitch from './StatusSwitch.vue'
 import SignFields from './SignFields.vue'
 import { emptySign, HOST_HEADER_ERROR, signHasHostHeader } from '../utils/sign'
 import { useAuthStore } from '../stores/auth'
-import { createTaskGroup, deleteTaskGroup, getTaskGroup, listAllTaskGroups, updateTaskGroup } from '../api/taskGroups'
+import { createTaskGroup, deleteTaskGroup, listAllTaskGroups, updateTaskGroup, updateTaskGroupStatus } from '../api/taskGroups'
 import { listTasks } from '../api/tasks'
 import type { Status, TaskGroup } from '../types'
 
@@ -81,9 +81,7 @@ async function handleStatus(g: TaskGroup, status: Status) {
         await ElMessageBox.confirm(`將停用群組「${g.name}」下 ${enabled.total} 個啟用中任務，確定停用？`, '停用群組', { type: 'warning' })
       }
     }
-    // 後端沒有只改狀態的 API，先拿最新的名稱與描述，才不會蓋掉別人剛改的
-    const { name, description } = await getTaskGroup(g.id)
-    await updateTaskGroup(g.id, { name, description, status })
+    await updateTaskGroupStatus(g.id, status)
     ElMessage.success('狀態已更新')
     await reload()
     emit('changed')

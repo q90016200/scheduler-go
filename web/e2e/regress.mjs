@@ -1,5 +1,5 @@
 // 前端回歸測試：用真的 Chrome 操作整個系統。由 run.sh 啟動，每一項都是曾經出過的 bug，修新的 bug 就在這裡加一項
-import {chromium} from 'playwright-core'; import crypto from 'crypto'; import http from 'http'
+import {chromium} from 'playwright-core'; import crypto from 'crypto'; import http from 'http'; import {readFileSync,readdirSync} from 'fs'
 const [,,BASE]=process.argv, PW='Abcdef123456!'
 const srv=http.createServer((q,r)=>setTimeout(()=>r.end('{}'),100)).listen(0,'127.0.0.1'); await new Promise(r=>srv.once('listening',r))
 const T=`http://127.0.0.1:${srv.address().port}/`
@@ -27,5 +27,6 @@ await t("撤銷名稱含 # 的邀請","已撤銷",async()=>{await api('POST','/u
 await t("/auth/me 回 500 後點「任務」","/tasks",async()=>{await go('/dashboard');await p.route('**/api/auth/me',r=>r.fulfill({status:500,json:{message:'x'}}));await p.locator('.who').click();await p.waitForTimeout(500);await p.locator('.nav-item',{hasText:'任務'}).click();await p.waitForTimeout(500);return new URL(p.url()).pathname})
 await t("登出請求失敗","帳號仍顯示=1 錯誤提示=1",async()=>{await go('/tasks');await p.route('**/api/auth/logout',r=>r.abort());await p.getByRole('button',{name:'登出'}).click();await p.waitForTimeout(500);return `帳號仍顯示=${await p.locator('.who').count()} 錯誤提示=${await p.getByText('登出失敗').count()}`})
 await t("批次執行中登出再登入，3 秒後的畫面","仍在輸入驗證碼",async()=>{await mk('long');await go('/tasks?name=long');await p.getByRole('button',{name:'立即執行 long'}).click();const d=p.locator('.el-drawer');await d.locator('input').first().fill('1000');await d.locator('input').first().press('Tab');await d.getByRole('button',{name:'立即執行'}).click();await d.getByRole('button',{name:'關閉',exact:true}).click();await p.waitForTimeout(500);await p.getByRole('button',{name:'登出'}).click();await p.waitForURL('**/login**');const i=p.locator('.login-card input');await i.nth(0).fill('boss');await i.nth(1).fill(PW);await p.locator('button[type=submit]').click();await p.getByText('6 位數驗證碼').waitFor();await p.waitForTimeout(3000);return await p.getByText('6 位數驗證碼').count()?'仍在輸入驗證碼':'被踢回輸入密碼'})
+await t("用到的 <el-xxx> 都有在 elements.ts 註冊","",async()=>{const src=new URL('../src/',import.meta.url);const reg=readFileSync(new URL('elements.ts',src),'utf8');const used=readdirSync(src,{recursive:true}).filter(f=>f.endsWith('.vue')).flatMap(f=>[...readFileSync(new URL(f,src),'utf8').matchAll(/<el-([a-z-]+)/g)].map(m=>'El'+m[1].split('-').map(w=>w[0].toUpperCase()+w.slice(1)).join('')));return [...new Set(used)].filter(n=>!reg.includes(`  ${n},`)).join(' ')})
 if(errs.length){failed++;console.log('FAIL 頁面例外：',errs.join(' ; '))}
 await b.close(); srv.close(); process.exit(failed?1:0)

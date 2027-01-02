@@ -102,10 +102,10 @@ func TestWithPostgres(t *testing.T) {
 		config.AppConfig = config.Config{SessionMaxAgeSeconds: 60}
 		db.Exec("DELETE FROM users")
 		db.Create(&models.User{ID: "a", UserName: "a", Status: "enabled"})
-		if _, err := NewAuthService(db).CreateSession("a", "ok", "", strings.Repeat("中", 100)+"a"+strings.Repeat("中", 100)); err != nil {
+		if _, err := NewAuthService(db).CreateSession(&models.User{ID: "a"}, "ok", "", strings.Repeat("中", 100)+"a"+strings.Repeat("中", 100)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := NewAuthService(db).CreateSession("a", "ok", "", "a"+strings.Repeat("中", 100)); err != nil {
+		if _, err := NewAuthService(db).CreateSession(&models.User{ID: "a"}, "ok", "", "a"+strings.Repeat("中", 100)); err != nil {
 			t.Fatal(err)
 		}
 	})

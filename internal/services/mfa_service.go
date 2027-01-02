@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
-	"gorm.io/gorm/clause"
 	"image/png"
 	"strings"
 	"time"
@@ -102,7 +101,7 @@ func (s *MFAService) ConfirmEnroll(sess *models.Session, code string) ([]string,
 	var codes []string
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		// 鎖住這個使用者，兩個 session 同時綁定時只會有一個先看到「還沒綁」
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&models.User{}, "id = ?", sess.UserID).Error; err != nil {
+		if err := lockUser(tx).Select("id").First(&models.User{}, "id = ?", sess.UserID).Error; err != nil {
 			return err
 		}
 		if sess.MFAState == models.MFA_NEED_ENROLL {
@@ -125,8 +124,12 @@ func (s *MFAService) ConfirmEnroll(sess *models.Session, code string) ([]string,
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&models.Session{}).Where("id = ?", sess.ID).Update("pending_totp", "").Error; err != nil {
-			return err
+		res := tx.Model(&models.Session{}).Where("id = ?", sess.ID).Update("pending_totp", "")
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 { // 輸入驗證碼途中 session 被撤銷（改密碼、重設 2FA）：整筆 rollback，不能綁上去
+			return ErrSessionRevoked
 		}
 		codes, err = replaceRecoveryCodes(tx, sess.UserID)
 		return err
@@ -161,9 +164,9 @@ func (s *MFAService) verifyTOTP(userID, code string) error {
 	if !ok {
 		return ErrInvalidMFACode
 	}
-	// 條件式更新：兩個請求同時拿同一組碼來，只有一個會更新成功
+	// 條件式更新：兩個請求同時拿同一組碼來，只有一個會更新成功；比對 secret_enc 是因為讀取後可能剛好換綁了新手機
 	res := s.db.Model(&models.UserTOTP{}).
-		Where("user_id = ? AND last_used_step < ?", userID, step).
+		Where("user_id = ? AND secret_enc = ? AND last_used_step < ?", userID, row.SecretEnc, step).
 		Update("last_used_step", step)
 	if res.Error != nil {
 		return res.Error
@@ -209,6 +212,9 @@ func (s *MFAService) RecoveryCodesLeft(userID string) (int64, error) {
 // Reset 管理員/CLI 救援用：清掉 2FA、備用碼與所有 session，下次登入要重新綁定
 func (s *MFAService) Reset(userID string) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockUser(tx).Select("id").First(&models.User{}, "id = ?", userID).Error; err != nil {
+			return err
+		}
 		// passkey 也一起清：手機掉了，上面的 passkey 也該失效
 		for _, m := range []any{&models.UserTOTP{}, &models.RecoveryCode{}, &models.Passkey{}, &models.Session{}} {
 			if err := tx.Where("user_id = ?", userID).Delete(m).Error; err != nil {

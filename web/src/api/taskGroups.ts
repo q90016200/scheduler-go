@@ -1,5 +1,5 @@
 import http from './client'
-import type { DeleteTaskGroupResult, ListTaskGroupsResult, SortOrder, TaskGroup, TaskGroupWriteDTO } from '../types'
+import type { DeleteTaskGroupResult, ListTaskGroupsResult, SortOrder, Status, TaskGroup, TaskGroupWriteDTO } from '../types'
 
 export const listTaskGroups = (params?: {
   status?: string
@@ -20,11 +20,11 @@ export const listAllTaskGroups = async () => {
   }
 }
 
-export const getTaskGroup = (id: string) => http.get<unknown, TaskGroup>(`/tasks/group/${id}`)
-
 export const createTaskGroup = (payload: TaskGroupWriteDTO) => http.post<unknown, TaskGroup>('/tasks/group', payload)
 
 export const updateTaskGroup = (id: string, payload: TaskGroupWriteDTO) =>
   http.put<unknown, TaskGroup>(`/tasks/group/${id}`, payload)
+
+export const updateTaskGroupStatus = (id: string, status: Status) => http.patch<unknown, TaskGroup>(`/tasks/group/${id}/status`, { status })
 
 export const deleteTaskGroup = (id: string) => http.delete<unknown, DeleteTaskGroupResult>(`/tasks/group/${id}`)

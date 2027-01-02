@@ -58,12 +58,13 @@ func (ctrl *AuthController) PasskeyLoginFinishHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	user, err := ctrl.services.PasskeyService.FinishLogin(body)
+	user, passkeyID, err := ctrl.services.PasskeyService.FinishLogin(body)
 	if err != nil {
 		failPasskey(c, err, "passkey 登入失敗")
 		return
 	}
-	if !ctrl.startSession(c, user.ID, models.MFA_OK) {
+	token, err := ctrl.services.AuthService.CreatePasskeySession(user, passkeyID, c.ClientIP(), c.Request.UserAgent())
+	if !finishSession(c, token, err) {
 		return
 	}
 	response.Success(c, newMeResp(user, models.MFA_OK), "登入成功")

@@ -1,13 +1,12 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
-import zhTw from 'element-plus/es/locale/lang/zh-tw'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import './style.css'
 import './composables/useTheme'
 import App from './App.vue'
 import router from './router'
+import { installElements } from './elements'
 
 // 部署後舊分頁要的 chunk 已經不存在（404）：重新整理拿新版。
 // 每個版本（entry 檔名帶 hash）只重整一次，檔案真的壞掉也不會無限重整
@@ -27,7 +26,7 @@ async function start() {
   const app = createApp(App)
   app.use(createPinia())
   app.use(router)
-  app.use(ElementPlus, { locale: zhTw })
+  installElements(app)
   app.mount('#app')
 }
 start()

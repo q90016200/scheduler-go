@@ -59,7 +59,7 @@ func (ctrl *AuthController) LoginHandler(c *gin.Context) {
 	if hasTOTP {
 		state = models.MFA_NEED_VERIFY
 	}
-	if !ctrl.startSession(c, user.ID, state) {
+	if !ctrl.startSession(c, user, state) {
 		return
 	}
 	response.Success(c, newMeResp(user, state), "密碼正確，請完成兩步驟驗證")
@@ -91,7 +91,7 @@ func (ctrl *AuthController) InviteAcceptHandler(c *gin.Context) {
 		return
 	}
 	securityNotify(c, "透過邀請建立了新帳號 %s%s", user.UserName, adminTag(user.IsAdmin))
-	if !ctrl.startSession(c, user.ID, models.MFA_NEED_ENROLL) {
+	if !ctrl.startSession(c, user, models.MFA_NEED_ENROLL) {
 		return
 	}
 	response.Success(c, newMeResp(user, models.MFA_NEED_ENROLL), "帳號已建立，請綁定兩步驟驗證")
@@ -164,7 +164,7 @@ func (ctrl *AuthController) MFAVerifyHandler(c *gin.Context) {
 		return
 	}
 	ctrl.services.AuthService.LoginCompleted(sess.User.UserName, c.ClientIP())
-	if !ctrl.rotateSession(c, sess.UserID, models.MFA_OK) {
+	if !ctrl.rotateSession(c, models.MFA_OK) {
 		return
 	}
 	response.Success(c, newMeResp(&sess.User, models.MFA_OK), "登入成功")
@@ -227,6 +227,10 @@ func (ctrl *AuthController) MFAEnrollConfirmHandler(c *gin.Context) {
 		response.Fail(c, http.StatusConflict, err.Error(), nil)
 		return
 	}
+	if errors.Is(err, services.ErrSessionRevoked) {
+		finishSession(c, "", err)
+		return
+	}
 	if errors.Is(err, services.ErrInvalidMFACode) {
 		ctrl.services.AuthService.MFAFailed(sess.User.UserName, c.ClientIP())
 		response.Fail(c, http.StatusBadRequest, "驗證碼錯誤，請確認手機時間正確，或重新掃描 QR code", nil)
@@ -238,7 +242,7 @@ func (ctrl *AuthController) MFAEnrollConfirmHandler(c *gin.Context) {
 	}
 	if sess.MFAState == models.MFA_NEED_ENROLL {
 		ctrl.services.AuthService.LoginCompleted(sess.User.UserName, c.ClientIP())
-		if !ctrl.rotateSession(c, sess.UserID, models.MFA_OK) {
+		if !ctrl.rotateSession(c, models.MFA_OK) {
 			return
 		}
 	} else {
@@ -335,7 +339,7 @@ func (ctrl *AuthController) ChangePasswordHandler(c *gin.Context) {
 		return
 	}
 	securityNotify(c, "%s 變更了自己的密碼，其他裝置已登出", user.UserName)
-	if !ctrl.startSession(c, user.ID, models.MFA_OK) {
+	if !ctrl.startSession(c, user, models.MFA_OK) {
 		return
 	}
 	response.Success(c, gin.H{}, "密碼已變更")
@@ -350,17 +354,23 @@ func (ctrl *AuthController) dropSession(c *gin.Context, sess *models.Session) {
 }
 
 // rotateSession 刪掉目前的 session、換一個新的（狀態升級時換 id，舊 cookie 就算被偷也沒用）
-func (ctrl *AuthController) rotateSession(c *gin.Context, userID, state string) bool {
-	if err := ctrl.services.AuthService.DeleteSessionByID(middleware.CurrentSession(c).ID); err != nil {
-		failInternal(c, err, "無法建立登入狀態")
-		return false
-	}
-	return ctrl.startSession(c, userID, state)
+func (ctrl *AuthController) rotateSession(c *gin.Context, state string) bool {
+	token, err := ctrl.services.AuthService.RotateSession(middleware.CurrentSession(c), state, c.ClientIP(), c.Request.UserAgent())
+	return finishSession(c, token, err)
 }
 
 // startSession 建立 session 並寫 cookie；失敗時已寫好 500 回應，回傳 false
-func (ctrl *AuthController) startSession(c *gin.Context, userID, state string) bool {
-	token, err := ctrl.services.AuthService.CreateSession(userID, state, c.ClientIP(), c.Request.UserAgent())
+func (ctrl *AuthController) startSession(c *gin.Context, user *models.User, state string) bool {
+	token, err := ctrl.services.AuthService.CreateSession(user, state, c.ClientIP(), c.Request.UserAgent())
+	return finishSession(c, token, err)
+}
+
+func finishSession(c *gin.Context, token string, err error) bool {
+	if errors.Is(err, services.ErrSessionRevoked) {
+		setSessionCookie(c, "", -1)
+		response.Fail(c, http.StatusUnauthorized, "登入狀態已失效，請重新登入", nil)
+		return false
+	}
 	if err != nil {
 		failInternal(c, err, "無法建立登入狀態")
 		return false

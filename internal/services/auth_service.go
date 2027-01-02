@@ -16,6 +16,7 @@ import (
 	"github.com/q90016200/scheduler-go/internal/notify"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var ErrUserDisabled = errors.New("帳號已停用")
@@ -23,6 +24,9 @@ var ErrUserDisabled = errors.New("帳號已停用")
 // ErrInvalidCredentials 使用者不存在或密碼不符；兩者刻意不區分，避免洩漏帳號是否存在。
 // 其他錯誤（DB 連線等）原樣回傳，讓 controller 記 log 回 500，不被當成「密碼錯誤」吞掉
 var ErrInvalidCredentials = errors.New("invalid credentials")
+
+// ErrSessionRevoked 驗證通過到發 session 之間，密碼被改或舊 session 被撤銷
+var ErrSessionRevoked = errors.New("session revoked")
 
 // ErrLoginLocked 同一個「帳號 + IP」連續輸錯太多次
 var ErrLoginLocked = errors.New("login locked")
@@ -133,7 +137,29 @@ func (s *AuthService) checkPassword(username, password string) (*models.User, er
 
 // CreateSession 建立新 session，回傳要放進 cookie 的原始 token（DB 只存 hash）。
 // mfaState 決定這個 session 能做什麼（見 models.MFA_*）
-func (s *AuthService) CreateSession(userID, mfaState, ip, userAgent string) (string, error) {
+// user 是剛驗證過的那份資料：驗證到這裡之間密碼被改掉就不發（ErrSessionRevoked）
+func (s *AuthService) CreateSession(user *models.User, mfaState, ip, userAgent string) (string, error) {
+	return s.issueSession(user, nil, mfaState, ip, userAgent)
+}
+
+// CreatePasskeySession passkey 登入用：驗證後那把 passkey 剛被刪掉（重設 2FA）就不發
+func (s *AuthService) CreatePasskeySession(user *models.User, passkeyID, ip, userAgent string) (string, error) {
+	return s.issueSession(user, func(tx *gorm.DB) *gorm.DB {
+		return tx.Select("id").Limit(1).Find(&models.Passkey{}, "id = ? AND user_id = ?", passkeyID, user.ID)
+	}, models.MFA_OK, ip, userAgent)
+}
+
+// RotateSession 刪掉舊 session、換一個新的。舊的已經不在（驗證途中被撤銷：重設 2FA、改密碼、換手機、登出）就不發
+func (s *AuthService) RotateSession(old *models.Session, mfaState, ip, userAgent string) (string, error) {
+	return s.issueSession(&old.User, func(tx *gorm.DB) *gorm.DB {
+		return tx.Where("id = ?", old.ID).Delete(&models.Session{})
+	}, mfaState, ip, userAgent)
+}
+
+// issueSession 先鎖住使用者那一列再發。撤銷 session 的交易也都先鎖同一列，所以只有兩種順序：
+// 撤銷先完成 → 這裡看得到（密碼變了，或 proof 的舊 session／passkey 不在）；這裡先完成 → 撤銷會刪到新的 session。
+// proof 是額外的登入憑據，沒有命中任何一列就不發；nil 代表只靠密碼
+func (s *AuthService) issueSession(user *models.User, proof func(tx *gorm.DB) *gorm.DB, mfaState, ip, userAgent string) (string, error) {
 	token, err := newToken()
 	if err != nil {
 		return "", err
@@ -144,13 +170,33 @@ func (s *AuthService) CreateSession(userID, mfaState, ip, userAgent string) (str
 	userAgent = strings.ToValidUTF8(userAgent, "") // 切在字中間或本來就是亂碼，Postgres 會拒收、登入變 500
 	sess := models.Session{
 		ID:        hashToken(token),
-		UserID:    userID,
+		UserID:    user.ID,
 		MFAState:  mfaState,
 		ExpiresAt: time.Now().Add(time.Duration(config.AppConfig.SessionMaxAgeSeconds) * time.Second).Unix(),
 		IP:        ip,
 		UserAgent: userAgent,
 	}
-	if err := s.db.Create(&sess).Error; err != nil {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		var locked models.User
+		err := lockUser(tx).Select("id").First(&locked, "id = ? AND password = ?", user.ID, user.Password).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrSessionRevoked
+		}
+		if err != nil {
+			return err
+		}
+		if proof != nil {
+			res := proof(tx)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return ErrSessionRevoked
+			}
+		}
+		return tx.Create(&sess).Error
+	})
+	if err != nil {
 		return "", err
 	}
 	return token, nil
@@ -187,12 +233,16 @@ func (s *AuthService) ChangeOwnPassword(user *models.User, oldPassword, newPassw
 	if err != nil {
 		return err
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&models.User{}).Where("id = ?", user.ID).Update("password", hashed).Error; err != nil {
 			return err
 		}
 		return deleteUserSessions(tx, user.ID)
 	})
+	if err == nil {
+		user.Password = hashed // 呼叫端接著用這份資料發新 session
+	}
+	return err
 }
 
 // newToken 32 bytes 隨機值（base64url），用在 session cookie 與邀請連結；DB 只存 hashToken 後的值
@@ -212,6 +262,11 @@ func hashToken(token string) string {
 func hashPassword(password string) (string, error) {
 	b, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	return string(b), err
+}
+
+// lockUser 鎖住使用者那一列到交易結束；發 session 與撤銷 session 靠它排隊
+func lockUser(tx *gorm.DB) *gorm.DB {
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"})
 }
 
 func deleteUserSessions(tx *gorm.DB, userID string) error {

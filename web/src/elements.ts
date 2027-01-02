@@ -1,0 +1,83 @@
+// 只註冊用到的 Element Plus 元件，整包註冊會讓入口 JS 大一倍。
+// 用了新的 <el-xxx> 要加在這裡；漏了畫面會是空的，e2e（npm run e2e）會擋
+import type { App } from 'vue'
+import {
+  ElAlert,
+  ElButton,
+  ElButtonGroup,
+  ElCard,
+  ElCheckbox,
+  ElDescriptions,
+  ElDescriptionsItem,
+  ElDialog,
+  ElDivider,
+  ElDrawer,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+  ElEmpty,
+  ElForm,
+  ElFormItem,
+  ElIcon,
+  ElInput,
+  ElInputNumber,
+  ElOption,
+  ElPagination,
+  ElProgress,
+  ElRadio,
+  ElRadioGroup,
+  ElResult,
+  ElSelect,
+  ElSwitch,
+  ElTabPane,
+  ElTable,
+  ElTableColumn,
+  ElTabs,
+  ElTag,
+  ElTooltip,
+  ElLoading,
+  provideGlobalConfig,
+} from 'element-plus'
+import zhTw from 'element-plus/es/locale/lang/zh-tw'
+
+const used = [
+  ElAlert,
+  ElButton,
+  ElButtonGroup,
+  ElCard,
+  ElCheckbox,
+  ElDescriptions,
+  ElDescriptionsItem,
+  ElDialog,
+  ElDivider,
+  ElDrawer,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+  ElEmpty,
+  ElForm,
+  ElFormItem,
+  ElIcon,
+  ElInput,
+  ElInputNumber,
+  ElOption,
+  ElPagination,
+  ElProgress,
+  ElRadio,
+  ElRadioGroup,
+  ElResult,
+  ElSelect,
+  ElSwitch,
+  ElTabPane,
+  ElTable,
+  ElTableColumn,
+  ElTabs,
+  ElTag,
+  ElTooltip,
+  ElLoading, // v-loading
+]
+
+export function installElements(app: App) {
+  for (const c of used) app.use(c)
+  provideGlobalConfig({ locale: zhTw }, app, true)
+}

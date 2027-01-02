@@ -306,14 +306,33 @@ func (ctrl *TaskController) UpdateTaskGroupHandler(c *gin.Context) {
 		return
 	}
 
-	// 群組存成停用會一起停用底下的任務，等於改了任務；其餘群組修改不影響任務，不通知
-	if req.Status == models.STATUS_DISABLED {
-		securityNotify(c, "%s 儲存任務群組「%s」為停用（底下的任務一起停用）", middleware.CurrentUser(c).UserName, task.Name)
-	}
+	notifyGroupDisabled(c, req.Status, task)
 	if req.Sign != nil {
 		securityNotify(c, "%s 儲存任務群組「%s」的簽名設定", middleware.CurrentUser(c).UserName, task.Name)
 	}
 	response.Success(c, task, "任務群組已更新")
+}
+
+// UpdateTaskGroupStatusHandler 只切換群組狀態
+func (ctrl *TaskController) UpdateTaskGroupStatusHandler(c *gin.Context) {
+	var req models.UpdateTaskStatusReq
+	if !bindJSON(c, &req) {
+		return
+	}
+	group, err := ctrl.services.TaskServices.UpdateTaskGroupStatus(c.Param("id"), req.Status, middleware.CurrentUser(c).UserName)
+	if err != nil {
+		failErr(c, err, "任務群組不存在", "更新任務群組失敗")
+		return
+	}
+	notifyGroupDisabled(c, req.Status, group)
+	response.Success(c, group, "任務群組狀態已更新")
+}
+
+// notifyGroupDisabled 群組存成停用會一起停用底下的任務，等於改了任務；其餘群組修改不影響任務，不通知
+func notifyGroupDisabled(c *gin.Context, status string, group *models.TaskGroup) {
+	if status == models.STATUS_DISABLED {
+		securityNotify(c, "%s 儲存任務群組「%s」為停用（底下的任務一起停用）", middleware.CurrentUser(c).UserName, group.Name)
+	}
 }
 
 // DeleteTaskGroupHandler 刪除任務群組

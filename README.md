@@ -377,7 +377,7 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 
 - 簽名欄位：`sign_mode`（`group` 預設／`custom`／`none`）與 `sign`（`{secret, template, algorithm, encoding, headers}`，`custom` 時使用）。`secret` 回應裡是 `******`，送回 `******` 沿用舊值；目標換了就要重填。說明見上面「請求簽名」
 
-**TaskGroup**（`/api/tasks/group`）：`GET /`（可用 `status`/`name`/`sort_field`/`sort_order`/`limit`/`offset`；每筆多帶 `task_count`，含所有狀態的任務數）、`GET /:id`、`POST /`、`PUT /:id`、`DELETE /:id`。群組 `PUT` 成 `disabled` 或 `DELETE`，都會把底下仍為 `enabled` 的任務改成 `disabled` 並取消排程（`DELETE` 回應帶 `deactivated_tasks: [{id, name}]`）；改回 `enabled` 不會自動恢復子任務。刪除群組不會刪任務，只會讓它們的 `group_id` 變 `null`。`POST`／`PUT` 帶 `sign`（群組簽名設定）需要管理員，否則 403；省略代表不變。
+**TaskGroup**（`/api/tasks/group`）：`GET /`（可用 `status`/`name`/`sort_field`/`sort_order`/`limit`/`offset`；每筆多帶 `task_count`，含所有狀態的任務數）、`GET /:id`、`POST /`、`PUT /:id`、`PATCH /:id/status`（只切換狀態）、`DELETE /:id`。群組用 `PUT`／`PATCH` 改成 `disabled` 或 `DELETE`，都會把底下仍為 `enabled` 的任務改成 `disabled` 並取消排程（`DELETE` 回應帶 `deactivated_tasks: [{id, name}]`）；改回 `enabled` 不會自動恢復子任務。刪除群組不會刪任務，只會讓它們的 `group_id` 變 `null`。`POST`／`PUT` 帶 `sign`（群組簽名設定）需要管理員，否則 403；省略代表不變。
 
 **執行紀錄**（`/api/tasks/logs`）：`GET /`（可用 `task_id`/`task_name`/`group_id`/`source`（`cron`/`manual`）/`run_id`/`final_only=true`（只看每次觸發的最終結果）篩選，`limit`/`offset` 分頁，每筆帶 `task.name`/`task.group.name`）、`GET /:id`。刪除任務會連動刪除其紀錄。每筆紀錄的欄位：
 - `source`（`cron`/`manual`，區分是排程自動觸發還是立即執行手動觸發）

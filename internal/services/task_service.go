@@ -558,27 +558,36 @@ func (s *TaskService) syncTasks(ids []string) {
 }
 
 func (s *TaskService) UpdateTaskGroup(id string, input models.UpdateTaskGroupReq, userName string) (*models.TaskGroup, error) {
-	group := &models.TaskGroup{
+	return s.saveTaskGroup(&models.TaskGroup{
 		ID:          id,
 		Name:        input.Name,
 		Description: input.Description,
 		Status:      input.Status,
 		UpdatedBy:   userName,
-	}
+	}, []string{"name", "description"}, input.Sign)
+}
 
+// UpdateTaskGroupStatus 只改狀態，不碰名稱與描述，才不會蓋掉別人同時改的
+func (s *TaskService) UpdateTaskGroupStatus(id, status, userName string) (*models.TaskGroup, error) {
+	return s.saveTaskGroup(&models.TaskGroup{ID: id, Status: status, UpdatedBy: userName}, nil, nil)
+}
+
+// saveTaskGroup 更新 cols 列出的欄位與 updated_by；group.Status、newSign 有給才更新。停用時連動停用底下的任務
+func (s *TaskService) saveTaskGroup(group *models.TaskGroup, cols []string, newSign *models.SignConfig) (*models.TaskGroup, error) {
+	id := group.ID
 	var deactivated []models.Task
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		// status 省略（空字串）時不更新該欄、沿用 DB 現值，理由同 UpdateTask
-		cols := []string{"name", "description", "updated_by"}
-		if input.Status != "" {
+		cols := append(slices.Clone(cols), "updated_by")
+		if group.Status != "" {
 			cols = append(cols, "status")
 		}
-		if input.Sign != nil {
+		if newSign != nil {
 			var old models.TaskGroup
 			if err := tx.First(&old, "id = ?", id).Error; err != nil {
 				return err
 			}
-			sign, err := prepareSign(*input.Sign, old.Sign.Secret)
+			sign, err := prepareSign(*newSign, old.Sign.Secret)
 			if err != nil {
 				return err
 			}
@@ -596,8 +605,8 @@ func (s *TaskService) UpdateTaskGroup(id string, input models.UpdateTaskGroupReq
 		}
 
 		// 群組停用時連動停用底下仍為 active 的任務；改回啟用不自動恢復子任務
-		if input.Status == models.STATUS_DISABLED {
-			tasks, err := s.deactivateGroupTasksTx(tx, id, userName)
+		if group.Status == models.STATUS_DISABLED {
+			tasks, err := s.deactivateGroupTasksTx(tx, id, group.UpdatedBy)
 			if err != nil {
 				return err
 			}

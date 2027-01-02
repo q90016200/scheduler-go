@@ -97,6 +97,7 @@ func SetupRouter(r *gin.Engine, services *app.AppServices, db *gorm.DB) *gin.Eng
 		taskRoutes.GET("/group/:id", taskController.GetTaskGroupHandler)
 		taskRoutes.POST("/group", taskController.CreateTaskGroupHandler)
 		taskRoutes.PUT("/group/:id", taskController.UpdateTaskGroupHandler)
+		taskRoutes.PATCH("/group/:id/status", taskController.UpdateTaskGroupStatusHandler)
 		taskRoutes.DELETE("/group/:id", taskController.DeleteTaskGroupHandler)
 
 		taskRoutes.GET("/logs/", execLogController.ListLogsHandler)
