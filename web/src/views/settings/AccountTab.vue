@@ -47,8 +47,15 @@ async function addPasskey(dto: ReauthDTO) {
   } catch (err) {
     ElMessage.error(passkeyErrorMessage(err, '新增 passkey 失敗'))
   } finally {
+    auth.fetchMe() // 用備用碼確認身分會少一組，即使後面取消了
     reauthLoading.value = false
   }
+}
+
+// 完成、失敗、中途關掉都要重抓：備用碼可能用掉一組，也可能整批換新
+function closeRebind() {
+  rebindReauth.value = undefined
+  auth.fetchMe()
 }
 
 const removePasskey = (p: Passkey) =>
@@ -109,7 +116,6 @@ async function handleReauth(dto: ReauthDTO) {
 function finishRebind() {
   rebindReauth.value = undefined
   ElMessage.success('已換成新的驗證器，舊手機上的設定可以刪除了')
-  auth.fetchMe()
 }
 
 async function handleSubmit() {
@@ -179,11 +185,11 @@ async function handleSubmit() {
       :loading="reauthLoading"
       @submit="handleReauth"
     />
-    <el-dialog :model-value="!!newCodes" title="新的備用碼" width="440px" append-to-body :close-on-click-modal="false" @close="newCodes = undefined">
+    <el-dialog :model-value="!!newCodes" title="新的備用碼" width="440px" append-to-body :close-on-click-modal="false" :close-on-press-escape="false" @close="newCodes = undefined">
       <RecoveryCodes v-if="newCodes" :codes="newCodes" />
       <p>舊的備用碼已經全部作廢。</p>
     </el-dialog>
-    <el-dialog :model-value="!!rebindReauth" title="換手機重新綁定" width="480px" append-to-body :close-on-click-modal="false" @close="rebindReauth = undefined">
+    <el-dialog :model-value="!!rebindReauth" title="換手機重新綁定" width="480px" append-to-body :close-on-click-modal="false" :close-on-press-escape="false" @close="closeRebind">
       <MfaEnroll v-if="rebindReauth" :reauth="rebindReauth" @done="finishRebind" @failed="rebindReauth = undefined" />
     </el-dialog>
   </div>

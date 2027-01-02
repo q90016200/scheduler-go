@@ -70,6 +70,18 @@ func TestNormalizePattern(t *testing.T) {
 	}
 }
 
+// 貼整個網址時要直接說該填什麼
+func TestNormalizePatternHint(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://api.foo.com/v1?x=1": "填主機就好：api.foo.com", "http://10.0.0.1:8080": "填主機就好：10.0.0.1",
+		"api.foo.com:80/path": "填主機就好：api.foo.com", "10.0.0.0/99": "CIDR 格式錯誤", "foo.com:80": "不要加 http:// 或埠號",
+	} {
+		if _, err := NormalizePattern(in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s：%v，要包含 %q", in, err, want)
+		}
+	}
+}
+
 func TestTargetHost(t *testing.T) {
 	good := []struct{ typ, endpoint, host string }{
 		{"http", "https://api.example.com/path?x=1", "api.example.com"},

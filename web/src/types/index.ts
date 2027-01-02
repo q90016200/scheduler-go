@@ -161,6 +161,7 @@ export type TaskWriteDTO = {
   headers: string
   success_status_codes: string
   notify_fail_threshold: number
+  updated_at?: number // 修改時帶打開當下的值，期間被別人改過後端回 409
 }
 
 export interface TaskStats {
@@ -174,6 +175,7 @@ export type TaskGroupWriteDTO = {
   name: string
   description: string
   status?: Status
+  updated_at?: number // 同 TaskWriteDTO
 }
 
 export type ExecutionSource = 'cron' | 'manual'
@@ -222,6 +224,7 @@ export interface RunBatch {
   batch_id: string
   running: boolean
   completed: number // 已結束的呼叫數（is_final_attempt）
+  failed: number // 其中失敗的
   logs: ExecutionLog[] // 只含最新 100 筆
 }
 

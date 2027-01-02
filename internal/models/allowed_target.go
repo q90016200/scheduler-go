@@ -1,5 +1,7 @@
 package models
 
+import "strings"
+
 // AllowedTarget 排程任務可以連線的目標（見 internal/ssrf）。只有管理員能改
 type AllowedTarget struct {
 	ID        uint   `json:"id" gorm:"primaryKey"`
@@ -21,6 +23,9 @@ type CheckTargetReq struct {
 	Type     string `json:"type" validate:"required,oneof=http rpc"`
 	Endpoint string `json:"endpoint" validate:"required"`
 }
+
+// Trim 見 CreateTaskReq.Trim
+func (r *CheckTargetReq) Trim() { r.Endpoint = strings.TrimSpace(r.Endpoint) }
 
 type CreateAllowedTargetReq struct {
 	Pattern string `json:"pattern" validate:"required,max=255"`

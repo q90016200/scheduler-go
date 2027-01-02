@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 
 	"github.com/q90016200/scheduler-go/internal/models"
@@ -18,9 +17,6 @@ var ErrBadInput = errors.New("bad input")
 type badInput struct{ error }
 
 func (badInput) Is(target error) bool { return target == ErrBadInput }
-
-// ErrInvalidPattern 清單項目格式錯誤
-var ErrInvalidPattern = errors.New("invalid pattern")
 
 type AllowedTargetService struct {
 	db       *gorm.DB
@@ -69,7 +65,7 @@ func (s *AllowedTargetService) Check(ctx context.Context, taskType, endpoint str
 func (s *AllowedTargetService) Create(req models.CreateAllowedTargetReq, createdBy string) (*models.AllowedTarget, error) {
 	pattern, err := ssrf.NormalizePattern(req.Pattern)
 	if err != nil {
-		return nil, fmt.Errorf("%w：%v", ErrInvalidPattern, err)
+		return nil, badInput{err}
 	}
 	row := &models.AllowedTarget{Pattern: pattern, Note: req.Note, CreatedBy: createdBy}
 	if err := s.db.Create(row).Error; err != nil {

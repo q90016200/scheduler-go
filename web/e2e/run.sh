@@ -24,6 +24,7 @@ pg_ctl -D "$tmp/pg" -o "-p $POSTGRES_PORT -k $tmp -c listen_addresses=127.0.0.1"
 export APP_ENV=development LOG_LEVEL=error COOKIE_SECURE=false APP_SECRET=e2e-only-0123456789abcdef0123456789
 export POSTGRES_HOST=127.0.0.1 POSTGRES_USER=postgres POSTGRES_PASSWORD=x POSTGRES_DATABASE=postgres
 export TELEGRAM_BOT_TOKEN= TELEGRAM_CHAT_ID=
+export WEBAUTHN_RP_ID=localhost WEBAUTHN_ORIGINS=http://localhost:$SERVER_PORT
 
 cd "$tmp"
 ./migrate >migrate.log 2>&1 || { cat migrate.log; exit 1; }

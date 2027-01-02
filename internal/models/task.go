@@ -1,5 +1,7 @@
 package models
 
+import "strings"
+
 // STATUS_ENABLED/STATUS_DISABLED 共用於 Task、TaskGroup、User 的狀態欄位
 const STATUS_ENABLED = "enabled"
 const STATUS_DISABLED = "disabled"
@@ -57,11 +59,20 @@ type TaskGroup struct {
 	Sign        SignConfig `json:"sign" gorm:"embedded"` // 只有管理員能改
 }
 
+// Trim 由 bindJSON 在驗證前呼叫：從別處貼上常帶到前後空白，不去掉會被當成格式錯誤
+func (r *CreateTaskReq) Trim() {
+	for _, s := range []*string{&r.Name, &r.Schedule, &r.EndPoint, &r.Method, &r.SuccessStatusCodes} {
+		*s = strings.TrimSpace(*s)
+	}
+}
+func (r *CreateTaskGroupReq) Trim() { r.Name = strings.TrimSpace(r.Name) }
+func (r *CronPreviewReq) Trim()     { r.Schedule = strings.TrimSpace(r.Schedule) }
+
 type CreateTaskReq struct {
 	GroupID             *string `json:"group_id" validate:"omitempty,max=20"`
 	Name                string  `json:"name" validate:"required,max=100"`
 	Description         string  `json:"description"`
-	Schedule            string  `json:"schedule" validate:"required,cron"`
+	Schedule            string  `json:"schedule" validate:"required,cron,cron_runs"`
 	Type                string  `json:"type" validate:"required,oneof=http rpc"`
 	EndPoint            string  `json:"endpoint" validate:"required"`
 	Method              string  `json:"method" validate:"max=255"`
@@ -76,6 +87,8 @@ type CreateTaskReq struct {
 	// 簽名：SignMode 省略沿用現值（新建 = group）；Sign 省略沿用現值
 	SignMode string      `json:"sign_mode" validate:"omitempty,oneof=group custom none"`
 	Sign     *SignConfig `json:"sign"`
+	// UpdatedAt 修改時帶打開編輯當下的 updated_at，期間被別人改過就回 409；省略 = 不檢查。新建時忽略
+	UpdatedAt int64 `json:"updated_at"`
 }
 
 // UpdateTaskReq 欄位與 CreateTaskReq 完全相同，直接設為型別別名
@@ -86,7 +99,8 @@ type CreateTaskGroupReq struct {
 	Description string `json:"description"`
 	Status      string `json:"status" validate:"omitempty,oneof=enabled disabled"`
 	// Sign 省略沿用現值；帶了就要是管理員
-	Sign *SignConfig `json:"sign"`
+	Sign      *SignConfig `json:"sign"`
+	UpdatedAt int64       `json:"updated_at"` // 同 CreateTaskReq.UpdatedAt
 }
 
 // UpdateTaskGroupReq 欄位與 CreateTaskGroupReq 完全相同，直接設為型別別名

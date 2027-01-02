@@ -8,6 +8,7 @@ import IconButton from '../../components/IconButton.vue'
 import StatusSwitch from '../../components/StatusSwitch.vue'
 import { createInvite, createUser, deleteUser, listInvites, listUsers, resetUserMfa, revokeInvite, updateUser, updateUserStatus } from '../../api/users'
 import { usePagedList } from '../../composables/usePagedList'
+import { useDebounced } from '../../composables/useDebounced'
 import { formatTime } from '../../utils/time'
 import { confirmRun, copyText } from '../../utils/ui'
 import type { Status, User, UserInvite, UserWriteDTO } from '../../types'
@@ -23,11 +24,13 @@ const formRef = ref<InstanceType<typeof UserForm>>()
 
 const { items: users, total, page, pageSize, loading, load, reloadFromFirstPage } = usePagedList<User>((p, ps) =>
   listUsers({
-    name: filters.name || undefined,
+    name: filters.name.trim() || undefined,
     limit: ps,
     offset: (p - 1) * ps,
   }).then((r) => ({ items: r.users, total: r.total })),
 )
+
+useDebounced(() => filters.name.trim(), reloadFromFirstPage, 300)
 
 const invites = ref<UserInvite[]>([])
 async function loadInvites() {
@@ -171,7 +174,7 @@ const handleDelete = (user: User) =>
   <div class="page">
   <el-card>
     <div class="toolbar filters">
-      <el-input v-model="filters.name" placeholder="名稱篩選" clearable style="width: 160px" @change="reloadFromFirstPage" @clear="reloadFromFirstPage" />
+      <el-input v-model="filters.name" placeholder="名稱篩選" aria-label="名稱篩選" clearable style="width: 160px" />
       <IconButton :icon="Message" label="邀請使用者" type="primary" @click="openInvite" />
       <IconButton :icon="Plus" label="直接建立（自訂密碼）" @click="openCreate" />
       <IconButton :icon="Refresh" label="重新整理" :loading="loading" @click="() => load()" />

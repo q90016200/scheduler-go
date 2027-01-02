@@ -3,6 +3,8 @@ import { computed } from 'vue'
 import { describeCron } from '../utils/cron'
 
 const model = defineModel<string>({ required: true })
+// valid：後端確認過目前的內容可以用。沒確認前不顯示說明，否則會替不能用的排程寫出看似正確的解釋
+const props = defineProps<{ valid: boolean }>()
 
 const presets = [
   { label: '每分鐘', value: '* * * * *' },
@@ -12,10 +14,8 @@ const presets = [
   { label: '每月1號 00:00', value: '0 0 1 * *' },
 ]
 
-const readable = computed(() => {
-  if (!model.value.trim()) return ''
-  return describeCron(model.value) || '格式看起來不像合法的 cron 表達式（分 時 日 月 週）'
-})</script>
+const readable = computed(() => (props.valid ? describeCron(model.value) : ''))
+</script>
 
 <template>
   <div class="cron-input">

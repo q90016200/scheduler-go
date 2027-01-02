@@ -10,6 +10,7 @@ import { listExecutionLogs } from '../api/executionLogs'
 import { listAllTaskGroups } from '../api/taskGroups'
 import { useAutoRefresh } from '../composables/useAutoRefresh'
 import { usePagedList } from '../composables/usePagedList'
+import { useDebounced } from '../composables/useDebounced'
 import { formatDuration, formatTime } from '../utils/time'
 import type { ExecutionLog, ExecutionStatus, TaskGroup } from '../types'
 
@@ -27,7 +28,7 @@ const filters = reactive<{ name: string; groupId: string; source: '' | 'cron' | 
 const { items: logs, total, page, pageSize, loading, load, reloadFromFirstPage } = usePagedList<ExecutionLog>((p, ps) =>
   listExecutionLogs({
     task_id: props.taskId,
-    task_name: !props.taskId ? filters.name || undefined : undefined,
+    task_name: !props.taskId ? filters.name.trim() || undefined : undefined,
     group_id: !props.taskId ? filters.groupId || undefined : undefined,
     source: filters.source || undefined,
     status: filters.status || undefined,
@@ -45,6 +46,7 @@ onMounted(() => {
   if (!props.taskId) listAllTaskGroups().then((g) => (groups.value = g)).catch((e: Error) => ElMessage.error(e.message))
 })
 watch(() => props.taskId, reloadFromFirstPage)
+useDebounced(() => filters.name.trim(), reloadFromFirstPage, 300)
 
 // 展開同一次觸發的所有 attempt（重試歷史）。只有有 run_id 且重試過（最終列的 attempt_number > 1）才展開
 const attempts = reactive<Record<string, ExecutionLog[] | 'loading' | 'error'>>({})
@@ -86,7 +88,7 @@ const summary = (r: ExecutionLog) => (r.error_message || r.output || '').replace
   <el-card>
     <div class="toolbar filters">
       <template v-if="!taskId">
-        <el-input v-model="filters.name" placeholder="任務名稱" aria-label="任務名稱篩選" clearable style="width: 160px" @change="reloadFromFirstPage" @clear="reloadFromFirstPage" />
+        <el-input v-model="filters.name" placeholder="任務名稱" aria-label="任務名稱篩選" clearable style="width: 160px" />
         <el-select v-model="filters.groupId" placeholder="群組" aria-label="群組篩選" clearable style="width: 150px" @change="reloadFromFirstPage">
           <el-option v-for="g in groups" :key="g.id" :label="g.name" :value="g.id" />
         </el-select>

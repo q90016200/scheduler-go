@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { Back, Document } from '@element-plus/icons-vue'
 import StatusTag from '../components/StatusTag.vue'
 import IconButton from '../components/IconButton.vue'
 import TaskName from '../components/TaskName.vue'
+import LoadError from '../components/LoadError.vue'
 import { getExecutionLog } from '../api/executionLogs'
 import { formatDuration, formatTime } from '../utils/time'
 import type { ExecutionLog } from '../types'
@@ -13,12 +13,13 @@ import type { ExecutionLog } from '../types'
 const props = defineProps<{ id: string }>()
 const router = useRouter()
 const log = ref<ExecutionLog>()
+const error = ref('')
 
 async function load() {
   try {
     log.value = await getExecutionLog(props.id)
   } catch (err) {
-    ElMessage.error((err as Error).message || '載入失敗')
+    error.value = (err as Error).message || '載入失敗'
   }
 }
 
@@ -55,4 +56,5 @@ onMounted(load)
     </el-descriptions>
     </el-card>
   </div>
+  <LoadError v-else-if="error" :message="error" back="/executions" back-label="回執行紀錄" @retry="load" />
 </template>

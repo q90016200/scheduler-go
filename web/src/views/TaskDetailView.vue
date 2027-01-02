@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { Back, Edit, VideoPlay } from '@element-plus/icons-vue'
 import StatusTag from '../components/StatusTag.vue'
 import IconButton from '../components/IconButton.vue'
 import TaskKind from '../components/TaskKind.vue'
+import LoadError from '../components/LoadError.vue'
 import { shortId } from '../utils/id'
 import { getTask, getTaskStats } from '../api/tasks'
 import { useAutoRefresh } from '../composables/useAutoRefresh'
@@ -18,6 +18,7 @@ const router = useRouter()
 const runs = useRunsStore()
 const task = ref<Task>()
 const stats = ref<TaskStats>()
+const error = ref('')
 
 async function load(silent = false) {
   const id = props.id
@@ -26,8 +27,9 @@ async function load(silent = false) {
     if (id !== props.id) return // 已經切到別的任務，丟掉晚到的回應
     task.value = t
     stats.value = s
+    error.value = ''
   } catch (err) {
-    if (!silent && id === props.id) ElMessage.error((err as Error).message || '載入失敗')
+    if (!silent && id === props.id) error.value = (err as Error).message || '載入失敗'
   }
 }
 
@@ -35,6 +37,7 @@ onMounted(() => load())
 // 切到別的任務時（路由重用實例）先清掉舊資料再抓
 watch(() => props.id, () => {
   task.value = undefined
+  error.value = ''
   load()
 })
 useAutoRefresh(() => load(true), 30000)
@@ -74,6 +77,7 @@ function onTab(name: string | number) {
       <component :is="Component" :task="task" :stats="stats" />
     </router-view>
   </div>
+  <LoadError v-else-if="error" :message="error" back="/tasks" back-label="回任務列表" @retry="load()" />
 </template>
 
 <style scoped>

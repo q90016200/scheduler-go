@@ -11,6 +11,13 @@ const form = reactive({ repeat: 1, intervalMs: 1000 })
 const submitting = ref(false)
 
 const entry = computed(() => runs.current)
+const progressStatus = computed(() => {
+  const e = entry.value
+  if (!e) return undefined
+  if (e.lostContact) return 'warning'
+  if (e.failed) return 'exception'
+  return e.finished ? 'success' : undefined
+})
 const completed = computed(() => entry.value?.completed ?? 0)
 const percent = computed(() => (entry.value ? Math.min(100, Math.round((completed.value / entry.value.repeat) * 100)) : 0))
 
@@ -62,11 +69,11 @@ async function cancel() {
           <span class="muted" style="margin-left: 8px">毫秒</span>
         </el-form-item>
       </el-form>
-      <p class="muted">預估總耗時約 {{ Math.round((form.repeat * form.intervalMs) / 1000) }} 秒（不含每次呼叫實際花費的時間）。</p>
+      <p class="muted">呼叫之間共等待約 {{ Math.round(((form.repeat - 1) * form.intervalMs) / 1000) }} 秒，另外加上每次呼叫實際花費的時間。</p>
     </template>
 
     <template v-else>
-      <el-progress :percentage="percent" :status="entry.finished ? 'success' : entry.lostContact ? 'exception' : undefined" />
+      <el-progress :percentage="percent" :status="progressStatus" />
       <el-alert
         v-if="entry.lostContact"
         type="warning"
@@ -74,9 +81,9 @@ async function cancel() {
         style="margin-top: 12px"
         :title="`已連續 ${MAX_POLL_FAILURES} 秒無法取得批次進度，停止更新。批次可能仍在後端執行，請稍後到執行紀錄查看。`"
       />
-      <p style="margin: 12px 0" class="num">已收到 {{ completed }} / {{ entry.repeat }} 筆執行結果</p>
+      <p style="margin: 12px 0" class="num">已收到 {{ completed }} / {{ entry.repeat }} 筆執行結果<span v-if="entry.failed" class="chip bad" style="margin-left: 8px">失敗 {{ entry.failed }} 筆</span></p>
       <p v-if="entry.completed > entry.logs.length" class="muted" style="margin-bottom: 8px">僅顯示最新 {{ entry.logs.length }} 筆，完整紀錄請到執行紀錄頁查看。</p>
-      <div class="scroll-x"><ExecutionLogTable :logs="[...entry.logs].reverse()" /></div>
+      <ExecutionLogTable :logs="[...entry.logs].reverse()" />
       <p class="muted" style="margin-top: 12px">關閉抽屜不會停止尚未執行的次數，需按「取消批次」；進行中的批次會顯示在側欄上方。</p>
     </template>
 

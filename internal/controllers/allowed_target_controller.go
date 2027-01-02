@@ -52,7 +52,7 @@ func (ctrl *AllowedTargetController) CreateHandler(c *gin.Context) {
 	}
 	row, err := ctrl.services.AllowedTargetService.Create(req, middleware.CurrentUser(c).UserName)
 	switch {
-	case errors.Is(err, services.ErrInvalidPattern):
+	case errors.Is(err, services.ErrBadInput):
 		response.Fail(c, http.StatusBadRequest, err.Error(), nil)
 	case errors.Is(err, gorm.ErrDuplicatedKey):
 		response.Fail(c, http.StatusConflict, "這個目標已經在清單上", nil)

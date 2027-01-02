@@ -112,6 +112,8 @@ func TestTaskFlow(t *testing.T) {
 			`,"type":"rpc"`, // rpc 的 method 要是 pkg.Service/Method
 			`,"retry_count":6`, `,"timeout_seconds":121`, `,"success_status_codes":"abc"`, `,"group_id":"none-such"`,
 			`,"headers":"not json"`, `,"headers":"{\"A\":1}"`, `,"headers":"{\"Host\":\"x\"}"`, `,"headers":"{\"A\":\"******\"}"`,
+			`,"headers":"{\"X Bad\":\"1\"}"`, `,"headers":"{\"A\":\"1\",\"a\":\"2\"}"`, // 送不出去、大小寫重複
+			`,"schedule":"0 0 30 2 *"`, `,"schedule":"0 0 * * 7"`, `,"name":"  "`, // 永遠不會執行、星期日要寫 0、只有空白
 		} {
 			amy.do("POST", "/tasks/", body("x", target.URL, extra), 400)
 		}
@@ -142,7 +144,35 @@ func TestTaskFlow(t *testing.T) {
 		eq(t, "省略 status 沿用現值", task.Status, "disabled")
 		eq(t, "created_by/updated_by", task.CreatedBy+"/"+task.UpdatedBy, "amy/boss")
 		amy.do("PUT", "/tasks/"+id, body("alpha2", "http://127.0.0.1:1/", masked), 400)
+		amy.do("PUT", "/tasks/"+id, body("alpha2", target.URL, `,"headers":"{\"X Bad\":\"1\"}"`), 400)
 		amy.do("PUT", "/tasks/none", body("x", target.URL, ""), 404)
+	})
+
+	sub("修改：期間被別人改過就不存", func(t *testing.T) {
+		at := int64(boss.do("GET", "/tasks/"+id, "", 200)["updated_at"].(float64))
+		amy.do("PUT", "/tasks/"+id, body("stale", target.URL, fmt.Sprintf(`,"updated_at":%d`, at-1)), 409)
+		eq(t, "被擋下後的名稱", amy.do("GET", "/tasks/"+id, "", 200)["name"], "alpha2")
+		amy.do("PUT", "/tasks/none", body("x", target.URL, `,"updated_at":1`), 404)
+		amy.do("PUT", "/tasks/"+id, body("alpha2", target.URL, fmt.Sprintf(`,"updated_at":%d,"headers":"{\"X-Token\":\"******\"}"`, at)), 200)
+	})
+
+	sub("貼上的前後空白會去掉", func(t *testing.T) {
+		got := amy.do("POST", "/tasks/", body(" 空白 ", " "+target.URL+" ", `,"schedule":" CRON_TZ=UTC 0 0 1 1 * "`), 200)
+		eq(t, "名稱 endpoint 排程", []any{got["name"], got["endpoint"], got["schedule"]}, fmt.Sprint([]any{"空白", target.URL, "CRON_TZ=UTC 0 0 1 1 *"}))
+		eq(t, "allowed", amy.do("POST", "/allowed-targets/check", `{"type":"http","endpoint":" `+target.URL+` "}`, 200)["allowed"], true)
+		amy.do("POST", "/tasks/cron/preview", `{"schedule":" CRON_TZ=UTC 0 0 1 1 * "}`, 200)
+		amy.do("DELETE", fmt.Sprint("/tasks/", got["id"]), "", 200)
+	})
+
+	sub("搜尋的 % _ 是一般字元", func(t *testing.T) {
+		p := amy.do("POST", "/tasks/", body("50%_off", target.URL, ""), 200)["id"]
+		boss.do("POST", "/tasks/group", `{"name":"plain"}`, 200)
+		for path, want := range map[string]int{
+			"/tasks/?name=%25": 1, "/tasks/?name=_": 1, "/tasks/?name=0%25_o": 1, "/tasks/?name=%5C": 0, "/tasks/group/?name=_": 0, "/users/?name=%25": 0,
+		} {
+			eq(t, path, boss.do("GET", path, "", 200)["total"], want)
+		}
+		amy.do("DELETE", fmt.Sprint("/tasks/", p), "", 200)
 	})
 
 	sub("切換狀態與列表篩選", func(t *testing.T) {
@@ -173,7 +203,7 @@ func TestTaskFlow(t *testing.T) {
 
 		run := amy.do("POST", "/tasks/"+id+"/run", `{"repeat":3,"interval_ms":100}`, 200)
 		b := waitBatch(t, id, run["batch_id"].(string))
-		eq(t, "completed", b["completed"], 3)
+		eq(t, "completed failed", []any{b["completed"], b["failed"]}, "[3 0]")
 		logs := b["logs"].([]any)
 		eq(t, "logs", len(logs), 3)
 		eq(t, "status", logs[0].(map[string]any)["status"], "success")
@@ -200,10 +230,11 @@ func TestTaskFlow(t *testing.T) {
 
 	sub("執行紀錄與重試", func(t *testing.T) {
 		fail, _ := amy.do("POST", "/tasks/", body("fail", target.URL+"/fail", `,"retry_count":2`), 200)["id"].(string)
-		waitBatch(t, fail, amy.do("POST", "/tasks/"+fail+"/run", "", 200)["batch_id"].(string))
+		fb := waitBatch(t, fail, amy.do("POST", "/tasks/"+fail+"/run", "", 200)["batch_id"].(string))
+		eq(t, "completed failed（重試不重複算）", []any{fb["completed"], fb["failed"]}, "[1 1]")
 		for q, want := range map[string]int{
 			"task_id=" + fail: 3, "task_id=" + fail + "&final_only=true": 1, "task_id=" + fail + "&source=cron": 0,
-			"task_id=" + fail + "&status=success": 0, "task_name=FAI": 3, "task_id=" + id: 3,
+			"task_id=" + fail + "&status=success": 0, "task_name=FAI": 3, "task_name=%25": 0, "task_id=" + id: 3,
 		} {
 			eq(t, "total "+q, amy.do("GET", "/tasks/logs/?"+q, "", 200)["total"], want)
 		}
@@ -235,6 +266,14 @@ func TestTaskFlow(t *testing.T) {
 		d := amy.do("GET", "/dashboard/stats", "", 200)
 		eq(t, "24h 次數 成功率 停用數", []any{d["executions_24h"], d["success_rate_24h"], d["total_tasks_disabled"]}, "[4 75 4]")
 		eq(t, "失敗排行", len(d["top_failing_tasks_24h"].([]any)), 1)
+
+		// 停用的任務不會再跑，不該一直列在「連續失敗中」
+		db.Exec("UPDATE tasks SET consecutive_failures = 2 WHERE id = ?", id)
+		failing := func() int { return len(amy.do("GET", "/dashboard/stats", "", 200)["currently_failing"].([]any)) }
+		eq(t, "停用時的連續失敗中", failing(), 0)
+		amy.do("PATCH", "/tasks/"+id+"/status", `{"status":"enabled"}`, 200)
+		eq(t, "啟用時的連續失敗中", failing(), 1)
+		amy.do("PATCH", "/tasks/"+id+"/status", `{"status":"disabled"}`, 200)
 	})
 
 	sub("gRPC 任務", func(t *testing.T) {
@@ -288,6 +327,14 @@ func TestTaskFlow(t *testing.T) {
 		g := boss.do("POST", "/tasks/group", `{"name":"g","description":"d","status":"enabled"}`, 200)
 		gid, _ := g["id"].(string)
 		amy.do("PUT", "/tasks/group/"+gid, `{"name":"g",`+sign+`}`, 403)
+		amy.do("POST", "/tasks/group", `{"name":" g "}`, 400) // 同名
+		other := amy.do("POST", "/tasks/group", `{"name":"g2"}`, 200)
+		opath := fmt.Sprint("/tasks/group/", other["id"])
+		amy.do("PUT", opath, `{"name":"g"}`, 400)
+		amy.do("PUT", opath, fmt.Sprintf(`{"name":"g3","updated_at":%d}`, int64(other["updated_at"].(float64))-1), 409)
+		db.Exec("UPDATE task_groups SET name = 'g' WHERE id = ?", other["id"]) // 以前留下的同名群組仍能改描述
+		amy.do("PUT", opath, `{"name":"g","description":"x"}`, 200)
+		amy.do("DELETE", opath, "", 200)
 		amy.do("GET", "/tasks/group/none", "", 404)
 		amy.do("PATCH", "/tasks/group/none/status", `{"status":"enabled"}`, 404)
 		amy.do("PATCH", "/tasks/group/"+gid+"/status", `{"status":""}`, 400)
@@ -346,6 +393,8 @@ func TestTaskFlow(t *testing.T) {
 		eq(t, "涵蓋的任務數", tg["task_count"], amy.do("GET", "/tasks/", "", 200)["total"])
 		boss.do("DELETE", fmt.Sprint("/allowed-targets/", tg["id"]), "", 200)
 		eq(t, "target_allowed", amy.do("GET", "/tasks/"+id, "", 200)["target_allowed"], false)
+		amy.do("PATCH", "/tasks/"+id+"/status", `{"status":"enabled"}`, 400) // 啟用了也只會失敗
+		amy.do("PATCH", "/tasks/"+id+"/status", `{"status":"disabled"}`, 200)
 		b := waitBatch(t, id, amy.do("POST", "/tasks/"+id+"/run", "", 200)["batch_id"].(string))
 		eq(t, "執行結果", b["logs"].([]any)[0].(map[string]any)["status"], "failed")
 

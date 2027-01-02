@@ -78,7 +78,18 @@ func NormalizePattern(raw string) (string, error) {
 		return pfx.String(), nil
 	}
 	if strings.Contains(s, "/") {
-		return "", errors.New("CIDR 格式錯誤")
+		ip, bits, _ := strings.Cut(s, "/")
+		if _, err := netip.ParseAddr(ip); err == nil {
+			return "", fmt.Errorf("CIDR 格式錯誤：/%s 不是合法的網段長度", bits)
+		}
+		// 最常見的錯誤是貼整個網址，直接告訴使用者該填什麼
+		_, rest, found := strings.Cut(s, "://")
+		if !found {
+			rest = s
+		}
+		if u, err := url.Parse("//" + rest); err == nil && u.Hostname() != "" {
+			return "", fmt.Errorf("不用貼整個網址，填主機就好：%s", u.Hostname())
+		}
 	}
 	host := strings.TrimPrefix(s, "*.")
 	if !validHostname(host) || strings.Contains(host, "*") {

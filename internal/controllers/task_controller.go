@@ -11,7 +11,6 @@ import (
 	"github.com/q90016200/scheduler-go/internal/middleware"
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/scheduler"
-	"github.com/q90016200/scheduler-go/internal/services"
 	"github.com/q90016200/scheduler-go/pkg/logger"
 	"github.com/q90016200/scheduler-go/pkg/response"
 	"github.com/q90016200/scheduler-go/pkg/utils"
@@ -74,12 +73,8 @@ func (ctrl *TaskController) CreateTaskHandler(c *gin.Context) {
 	}
 
 	task, err := ctrl.services.TaskServices.CreateTask(req, middleware.CurrentUser(c).UserName)
-	if errors.Is(err, services.ErrBadInput) {
-		response.Fail(c, http.StatusBadRequest, err.Error(), nil)
-		return
-	}
 	if err != nil {
-		failInternal(c, err, "建立任務失敗")
+		failErr(c, err, "", "建立任務失敗")
 		return
 	}
 
@@ -97,10 +92,6 @@ func (ctrl *TaskController) UpdateTaskHandler(c *gin.Context) {
 	}
 
 	task, err := ctrl.services.TaskServices.UpdateTask(c.Param("id"), req, middleware.CurrentUser(c).UserName)
-	if errors.Is(err, services.ErrBadInput) {
-		response.Fail(c, http.StatusBadRequest, err.Error(), nil)
-		return
-	}
 	if err != nil {
 		failErr(c, err, "任務不存在", "更新任務失敗")
 		return
@@ -172,16 +163,16 @@ func (ctrl *TaskController) RunTaskHandler(c *gin.Context) {
 	response.Success(c, gin.H{"task_id": id, "repeat": req.Repeat, "interval_ms": req.IntervalMs, "batch_id": batchID}, "已觸發執行")
 }
 
-// GetRunBatchHandler 查詢「立即執行」批次進度：{batch_id, running, logs}；running=false 時 logs 保證完整。
+// GetRunBatchHandler 查詢「立即執行」批次進度：{batch_id, running, completed, failed, logs}；running=false 時 logs 保證完整。
 // 找不到的 batch_id（或不屬於該任務）不報 404，而是 running=false、logs 為空陣列
 func (ctrl *TaskController) GetRunBatchHandler(c *gin.Context) {
 	batchID := c.Param("batch_id")
-	running, completed, logs, err := ctrl.services.TaskServices.GetRunBatch(c.Param("id"), batchID)
+	running, completed, failed, logs, err := ctrl.services.TaskServices.GetRunBatch(c.Param("id"), batchID)
 	if err != nil {
 		failErr(c, err, "批次不存在", "查詢批次失敗")
 		return
 	}
-	response.Success(c, gin.H{"batch_id": batchID, "running": running, "completed": completed, "logs": logs}, "查詢成功")
+	response.Success(c, gin.H{"batch_id": batchID, "running": running, "completed": completed, "failed": failed, "logs": logs}, "查詢成功")
 }
 
 // ActiveRunsHandler 全站進行中的「立即執行」批次，任何登入者可看
@@ -267,12 +258,8 @@ func (ctrl *TaskController) CreateTaskGroupHandler(c *gin.Context) {
 	}
 
 	task, err := ctrl.services.TaskServices.CreateTaskGroup(req, middleware.CurrentUser(c).UserName)
-	if errors.Is(err, services.ErrBadInput) {
-		response.Fail(c, http.StatusBadRequest, err.Error(), nil)
-		return
-	}
 	if err != nil {
-		failInternal(c, err, "建立任務群組失敗")
+		failErr(c, err, "", "建立任務群組失敗")
 		return
 	}
 
@@ -297,10 +284,6 @@ func (ctrl *TaskController) UpdateTaskGroupHandler(c *gin.Context) {
 	}
 
 	task, err := ctrl.services.TaskServices.UpdateTaskGroup(c.Param("id"), req, middleware.CurrentUser(c).UserName)
-	if errors.Is(err, services.ErrBadInput) {
-		response.Fail(c, http.StatusBadRequest, "簽名設定不正確："+errors.Unwrap(err).Error(), nil)
-		return
-	}
 	if err != nil {
 		failErr(c, err, "任務群組不存在", "更新任務群組失敗")
 		return

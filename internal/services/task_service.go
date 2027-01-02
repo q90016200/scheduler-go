@@ -76,7 +76,7 @@ func (s *TaskService) ListTasks(status, groupID, taskType, name, sortField, sort
 		query = query.Where("tasks.type = ?", taskType)
 	}
 	if name != "" {
-		query = query.Where("tasks.name ILIKE ?", "%"+name+"%")
+		query = query.Where("tasks.name ILIKE ?", likePattern(name))
 	}
 
 	var total int64
@@ -219,6 +219,16 @@ func checkTaskTarget(ctx context.Context, taskType, endpoint, headers string) er
 	return nil
 }
 
+// checkHeaders headers 是還原遮罩後的 JSON
+func checkHeaders(taskType, headers string) error {
+	var m map[string]string
+	_ = json.Unmarshal([]byte(headers), &m) // 格式由 RestoreHeaders 檢查
+	if err := models.CheckHeaders(taskType, m); err != nil {
+		return badInput{err}
+	}
+	return nil
+}
+
 // sameTarget 新舊 endpoint 是否指向同一個目標：http 比對協定、主機、埠號（路徑可以不同），rpc 比對整個 endpoint。
 // 無法解析或寫法不同（例如補上 :443）一律當成不同，頂多要使用者重填 header
 func sameTarget(oldType, oldEndpoint, newType, newEndpoint string) bool {
@@ -231,6 +241,11 @@ func sameTarget(oldType, oldEndpoint, newType, newEndpoint string) bool {
 	o, err1 := url.Parse(oldEndpoint)
 	n, err2 := url.Parse(newEndpoint)
 	return err1 == nil && err2 == nil && o.Scheme == n.Scheme && strings.EqualFold(o.Host, n.Host)
+}
+
+// likePattern 名稱包含 s 的 ILIKE 樣式；s 裡的 % _ \ 是一般字元，不是萬用字元
+func likePattern(s string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s) + "%"
 }
 
 // groupErr tasks 唯一的外鍵是 group_id：違反外鍵 = 群組不存在（或剛被刪掉），是輸入問題，其餘錯誤原樣回傳
@@ -250,6 +265,9 @@ func (s *TaskService) CreateTask(input models.CreateTaskReq, userName string) (*
 		return nil, badInput{err}
 	}
 	input.Headers = headers
+	if err := checkHeaders(input.Type, headers); err != nil {
+		return nil, err
+	}
 	task := taskFromReq(xid.New().String(), input, userName)
 	task.CreatedBy = userName
 	if task.SignMode, task.Sign, err = taskSign(input.SignMode, input.Sign, "", models.SignConfig{}, false); err != nil {
@@ -308,6 +326,9 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq, userName
 		return nil, badInput{err}
 	}
 	input.Headers = headers
+	if err := checkHeaders(input.Type, headers); err != nil {
+		return nil, err
+	}
 	task := taskFromReq(id, input, userName)
 	if task.SignMode, task.Sign, err = taskSign(input.SignMode, input.Sign, old.SignMode, old.Sign, targetChanged); err != nil {
 		return nil, err
@@ -322,12 +343,12 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq, userName
 		task.ConsecutiveFailures = n
 		cols = append(cols, "consecutive_failures")
 	}
-	result := s.db.Model(&models.Task{}).Where("id = ?", id).Select(cols).Updates(task)
+	result := unchangedSince(s.db.Model(&models.Task{}).Where("id = ?", id), input.UpdatedAt).Select(cols).Updates(task)
 	if result.Error != nil {
 		return nil, groupErr(result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return nil, gorm.ErrRecordNotFound
+		return nil, notUpdated(s.db.Model(&models.Task{}), id)
 	}
 
 	if err := scheduler.SyncTask(s.cronScheduler, id); err != nil {
@@ -338,11 +359,50 @@ func (s *TaskService) UpdateTask(id string, input models.UpdateTaskReq, userName
 	return s.GetTask(id)
 }
 
+// ErrConflict 存檔時資料已經被別人改過，controller 回 409，訊息直接給使用者看
+var ErrConflict = errors.New("conflict")
+
+type conflict struct{ error }
+
+func (conflict) Is(target error) bool { return target == ErrConflict }
+
+// unchangedSince 只更新「還是使用者打開編輯時那一版」的資料（since 是當時的 updated_at，0 = 不檢查）。
+// 表單會送出所有欄位，不檢查就會用舊值蓋掉別人剛改的
+// ponytail: updated_at 只到秒，讀取後同一秒內的修改分不出來；真的遇到再加版本號欄位
+func unchangedSince(q *gorm.DB, since int64) *gorm.DB {
+	if since == 0 {
+		return q
+	}
+	return q.Where("updated_at = ?", since)
+}
+
+// notUpdated UPDATE 沒有改到任何一列的原因：資料不存在，或被別人改過
+func notUpdated(q *gorm.DB, id string) error {
+	var by []string
+	if err := q.Where("id = ?", id).Pluck("updated_by", &by).Error; err != nil {
+		return err
+	}
+	if len(by) == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return conflict{fmt.Errorf("你編輯的期間 %s 改過這筆資料，為了不蓋掉對方的修改，沒有儲存。請重新整理後再改", by[0])}
+}
+
 // UpdateTaskStatus 只切換任務啟用/停用狀態並對應 register/unregister cron job，
 // 不需要像 UpdateTask 一樣送整包任務資料
 func (s *TaskService) UpdateTaskStatus(id, status, userName string) (*models.Task, error) {
-	// 單一 UPDATE ... RETURNING 取代先 First 再 Update 兩次往返；同時回傳真正的 updated_at
 	var task models.Task
+	// 目標不在允許清單就不給啟用：啟用了每次執行都會失敗
+	if status == models.STATUS_ENABLED {
+		if err := s.db.Select("type", "endpoint", "headers").First(&task, "id = ?", id).Error; err != nil {
+			return nil, err
+		}
+		if err := checkTaskTarget(context.Background(), task.Type, task.Endpoint, task.Headers); err != nil {
+			return nil, err
+		}
+		task = models.Task{}
+	}
+	// 單一 UPDATE ... RETURNING，同時回傳真正的 updated_at
 	result := s.db.Model(&task).Clauses(clause.Returning{}).Where("id = ?", id).
 		Updates(map[string]interface{}{"status": status, "updated_by": userName})
 	if result.Error != nil {
@@ -372,17 +432,17 @@ func (s *TaskService) RunTaskNow(id string, repeat, intervalMs int) (string, err
 // runBatchLogLimit GetRunBatch 最多回傳的最新紀錄筆數：批次可到上千次，每秒輪詢不能每次回整批
 const runBatchLogLimit = 100
 
-// GetRunBatch 查詢「立即執行」批次的進度：running 表示批次是否仍在跑，completed 為已結束的呼叫數（is_final_attempt 筆數），
+// GetRunBatch 查詢「立即執行」批次的進度：running 表示批次是否仍在跑，completed／failed 為已結束／其中失敗的呼叫數（is_final_attempt 筆數），
 // logs 只含最新 runBatchLogLimit 筆（依開始時間升冪），完整紀錄請到執行紀錄頁依 batch_id 查。
 // 順序不能反：必須先判斷 running 再查 completed/logs。批次 goroutine 在所有紀錄都同步寫入完成後才會從排程器的 registry 消失，
 // 所以先讀到 running=false 之後再查，completed 一定是最終值。
-func (s *TaskService) GetRunBatch(taskID, batchID string) (running bool, completed int64, logs []models.TaskExecutionLog, err error) {
+func (s *TaskService) GetRunBatch(taskID, batchID string) (running bool, completed, failed int64, logs []models.TaskExecutionLog, err error) {
 	running = scheduler.IsBatchRunning(s.cronScheduler, taskID, batchID)
 	logs = []models.TaskExecutionLog{}
 	q := func() *gorm.DB {
 		return s.db.Model(&models.TaskExecutionLog{}).Where("task_id = ? AND batch_id = ? AND batch_id <> ''", taskID, batchID) // 後者讓 partial index idx_exec_logs_batch 一定可用
 	}
-	if err = q().Where("is_final_attempt = true").Count(&completed).Error; err != nil {
+	if err = q().Where("is_final_attempt = true").Select("COUNT(*), COUNT(*) FILTER (WHERE status = 'failed')").Row().Scan(&completed, &failed); err != nil {
 		return
 	}
 	if err = q().Order("started_at DESC, id DESC").Limit(runBatchLogLimit).Find(&logs).Error; err != nil {
@@ -457,7 +517,7 @@ func (s *TaskService) ListTaskGroups(status, name, sortField, sortOrder string, 
 		query = query.Where("status = ?", status)
 	}
 	if name != "" {
-		query = query.Where("name ILIKE ?", "%"+name+"%")
+		query = query.Where("name ILIKE ?", likePattern(name))
 	}
 
 	var total int64
@@ -518,11 +578,27 @@ func (s *TaskService) CreateTaskGroup(input models.CreateTaskGroupReq, userName 
 		}
 	}
 
+	if err := groupNameFree(s.db, group.Name, group.ID); err != nil {
+		return nil, err
+	}
 	if err := s.db.Create(group).Error; err != nil {
 		return nil, err
 	}
 
 	return group, nil
+}
+
+// groupNameFree 同名的群組在畫面上分不出來，所以不給建立。舊資料可能已經同名，所以不用唯一索引。
+// ponytail: 兩個人同一瞬間建同名群組仍可能都成功，只影響顯示；真的發生再加 advisory lock
+func groupNameFree(db *gorm.DB, name, exceptID string) error {
+	var n int64
+	if err := db.Model(&models.TaskGroup{}).Where("name = ? AND id <> ?", name, exceptID).Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return badInput{fmt.Errorf("已經有名稱是「%s」的群組", name)}
+	}
+	return nil
 }
 
 // deactivateGroupTasksTx 在交易內把群組底下仍為 enabled 的任務批次轉為 disabled，
@@ -564,16 +640,17 @@ func (s *TaskService) UpdateTaskGroup(id string, input models.UpdateTaskGroupReq
 		Description: input.Description,
 		Status:      input.Status,
 		UpdatedBy:   userName,
-	}, []string{"name", "description"}, input.Sign)
+	}, []string{"name", "description"}, input.Sign, input.UpdatedAt)
 }
 
 // UpdateTaskGroupStatus 只改狀態，不碰名稱與描述，才不會蓋掉別人同時改的
 func (s *TaskService) UpdateTaskGroupStatus(id, status, userName string) (*models.TaskGroup, error) {
-	return s.saveTaskGroup(&models.TaskGroup{ID: id, Status: status, UpdatedBy: userName}, nil, nil)
+	return s.saveTaskGroup(&models.TaskGroup{ID: id, Status: status, UpdatedBy: userName}, nil, nil, 0)
 }
 
-// saveTaskGroup 更新 cols 列出的欄位與 updated_by；group.Status、newSign 有給才更新。停用時連動停用底下的任務
-func (s *TaskService) saveTaskGroup(group *models.TaskGroup, cols []string, newSign *models.SignConfig) (*models.TaskGroup, error) {
+// saveTaskGroup 更新 cols 列出的欄位與 updated_by；group.Status、newSign 有給才更新。停用時連動停用底下的任務。
+// since 見 unchangedSince
+func (s *TaskService) saveTaskGroup(group *models.TaskGroup, cols []string, newSign *models.SignConfig, since int64) (*models.TaskGroup, error) {
 	id := group.ID
 	var deactivated []models.Task
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -582,11 +659,17 @@ func (s *TaskService) saveTaskGroup(group *models.TaskGroup, cols []string, newS
 		if group.Status != "" {
 			cols = append(cols, "status")
 		}
-		if newSign != nil {
-			var old models.TaskGroup
-			if err := tx.First(&old, "id = ?", id).Error; err != nil {
+		var old models.TaskGroup
+		if err := tx.First(&old, "id = ?", id).Error; err != nil {
+			return err
+		}
+		// 名稱沒改就不檢查：本來就同名的舊群組還是要能改描述
+		if slices.Contains(cols, "name") && group.Name != old.Name {
+			if err := groupNameFree(tx, group.Name, id); err != nil {
 				return err
 			}
+		}
+		if newSign != nil {
 			sign, err := prepareSign(*newSign, old.Sign.Secret)
 			if err != nil {
 				return err
@@ -594,14 +677,14 @@ func (s *TaskService) saveTaskGroup(group *models.TaskGroup, cols []string, newS
 			group.Sign = sign
 			cols = append(cols, signColumns...)
 		}
-		result := tx.Model(&models.TaskGroup{}).Where("id = ?", id).
+		result := unchangedSince(tx.Model(&models.TaskGroup{}).Where("id = ?", id), since).
 			Select(cols).
 			Updates(group)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return gorm.ErrRecordNotFound
+			return notUpdated(tx.Model(&models.TaskGroup{}), id)
 		}
 
 		// 群組停用時連動停用底下仍為 active 的任務；改回啟用不自動恢復子任務
@@ -615,7 +698,7 @@ func (s *TaskService) saveTaskGroup(group *models.TaskGroup, cols []string, newS
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("task group: %T, update err: %w", group, err)
+		return nil, err
 	}
 
 	s.syncTasks(taskIDs(deactivated))

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var (
@@ -27,6 +28,7 @@ func init() {
 	})
 	// 自定义验证方法
 	MyValidator.RegisterValidation("cron", checkCronExpr)
+	MyValidator.RegisterValidation("cron_runs", checkCronRuns)
 	MyValidator.RegisterValidation("status_codes", checkStatusCodes)
 }
 
@@ -62,13 +64,39 @@ func ParseCron(spec string) (cron.Schedule, error) {
 	if (strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) && !strings.Contains(spec, " ") {
 		return nil, errors.New("時區後面要空一格再接 cron 表達式")
 	}
-	return cron.ParseStandard(spec)
+	sched, err := cron.ParseStandard(spec)
+	if err == nil {
+		return sched, nil
+	}
+	// 原始訊息是英文的內部細節，常見的寫錯方式換成看得懂的說明
+	if strings.Contains(err.Error(), "bad location") {
+		return nil, errors.New("不認得的時區，要用 Asia/Taipei 這種寫法")
+	}
+	fields := strings.Fields(spec)
+	if strings.Contains(spec, "TZ=") {
+		fields = fields[1:]
+	}
+	if !strings.HasPrefix(strings.Join(fields, " "), "@") {
+		if len(fields) != 5 {
+			return nil, fmt.Errorf("要剛好 5 個欄位（分 時 日 月 週），現在有 %d 個", len(fields))
+		}
+		if strings.Contains(fields[4], "7") {
+			return nil, errors.New("星期只能用 0-6，星期日是 0")
+		}
+	}
+	return nil, fmt.Errorf("排程格式錯誤：%w", err)
 }
 
 // checkCronExpr 驗證欄位是否為合法的標準 cron 表達式（與 scheduler 實際使用的解析器一致）
 func checkCronExpr(fl validator.FieldLevel) bool {
 	_, err := ParseCron(fl.Field().String())
 	return err == nil
+}
+
+// checkCronRuns 排除永遠不會執行的排程（如 2 月 30 日）；格式錯誤由 cron 標籤回報
+func checkCronRuns(fl validator.FieldLevel) bool {
+	sched, err := ParseCron(fl.Field().String())
+	return err != nil || !sched.Next(time.Now()).IsZero()
 }
 
 // ValidateTaskMethod 依 Task.Type 檢查 Method 欄位：

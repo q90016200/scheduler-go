@@ -47,7 +47,7 @@ async function handleAdd() {
 
 const handleDelete = (row: AllowedTarget) =>
   confirmRun(
-    `刪除「${row.pattern}」後，打到這個目標的任務會開始執行失敗。`,
+    `刪除「${row.pattern}」後，打到這個目標的任務會開始執行失敗（目前 ${row.task_count ?? 0} 個）。`,
     '刪除允許目標',
     async () => {
       await deleteAllowedTarget(row.id)

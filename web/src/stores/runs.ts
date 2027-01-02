@@ -11,6 +11,7 @@ export interface RunEntry {
   repeat: number
   logs: ExecutionLog[]
   completed: number
+  failed: number
   finished: boolean
   lostContact: boolean
   cancelling: boolean
@@ -50,6 +51,7 @@ export const useRunsStore = defineStore('runs', () => {
       failures.set(batchId, 0)
       e.logs = b.logs
       e.completed = b.completed
+      e.failed = b.failed
       if (!b.running) {
         e.finished = true
         stop(batchId)
@@ -73,7 +75,7 @@ export const useRunsStore = defineStore('runs', () => {
   }
 
   async function track(batchId: string, taskId: string, taskName: string, repeat: number) {
-    entries.value[batchId] = { batchId, taskId, taskName, repeat, logs: [], completed: 0, finished: false, lostContact: false, cancelling: false }
+    entries.value[batchId] = { batchId, taskId, taskName, repeat, logs: [], completed: 0, failed: 0, finished: false, lostContact: false, cancelling: false }
     await poll(batchId)
     const e = entries.value[batchId]
     if (e && !e.finished) timers.set(batchId, setInterval(() => poll(batchId), 1000))

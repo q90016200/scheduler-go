@@ -30,12 +30,12 @@ func prepareSign(in models.SignConfig, oldSecret string) (models.SignConfig, err
 	if err := models.CheckHostHeader(headers); err != nil {
 		return in, badInput{err}
 	}
+	if err := models.CheckHeaders("http", headers); err != nil {
+		return in, badInput{err}
+	}
 	hasSignature := false
 	texts := []string{in.Template}
-	for k, v := range headers {
-		if strings.TrimSpace(k) == "" {
-			return in, badInput{errors.New("簽名 header 的名稱不能空白")}
-		}
+	for _, v := range headers {
 		hasSignature = hasSignature || strings.Contains(v, "{{signature}}")
 		texts = append(texts, v)
 	}

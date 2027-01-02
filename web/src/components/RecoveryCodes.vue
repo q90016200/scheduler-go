@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { copyText } from '../utils/ui'
+import { useUnloadGuard } from '../composables/useLeaveGuard'
 
 const props = defineProps<{ codes: string[] }>()
+useUnloadGuard(() => true) // 重新整理後就再也看不到了
 const copyAll = () => copyText(props.codes.join('\n'))
 </script>
 

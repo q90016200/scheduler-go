@@ -25,7 +25,7 @@ func (s *UserService) ListUsers(name string, limit, offset int) ([]models.User, 
 	var users []models.User
 	query := s.db.Model(&models.User{})
 	if name != "" {
-		query = query.Where("user_name ILIKE ?", "%"+name+"%")
+		query = query.Where("user_name ILIKE ?", likePattern(name))
 	}
 
 	var total int64

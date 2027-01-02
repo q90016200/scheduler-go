@@ -50,7 +50,7 @@ func (s *TaskExecutionLogService) ListLogs(f LogFilter, sortField, sortOrder str
 	if f.TaskName != "" || f.GroupID != "" {
 		query = query.Joins("JOIN tasks ON tasks.id = task_execution_logs.task_id")
 		if f.TaskName != "" {
-			query = query.Where("tasks.name ILIKE ?", "%"+f.TaskName+"%")
+			query = query.Where("tasks.name ILIKE ?", likePattern(f.TaskName))
 		}
 		if f.GroupID != "" {
 			query = query.Where("tasks.group_id = ?", f.GroupID)
@@ -167,7 +167,7 @@ func (s *TaskExecutionLogService) GetDashboardStats() (*models.DashboardStats, e
 
 	currentlyFailing := []models.DashboardTaskRef{}
 	if err := s.db.Model(&models.Task{}).
-		Where("consecutive_failures > 0").
+		Where("consecutive_failures > 0 AND status = ?", models.STATUS_ENABLED). // 停用的任務不會再跑，次數停在原地
 		Select("id AS task_id, name AS task_name").
 		Order("name, id").
 		Scan(&currentlyFailing).Error; err != nil {

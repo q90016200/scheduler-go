@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Back, Delete, Plus } from '@element-plus/icons-vue'
@@ -7,7 +7,10 @@ import CronInput from '../components/CronInput.vue'
 import IconButton from '../components/IconButton.vue'
 import StatusSwitch from '../components/StatusSwitch.vue'
 import SignFields from '../components/SignFields.vue'
-import { emptySign, hasHostHeader, HOST_HEADER_ERROR, signHasHostHeader } from '../utils/sign'
+import LoadError from '../components/LoadError.vue'
+import { useDebounced } from '../composables/useDebounced'
+import { useLeaveGuard } from '../composables/useLeaveGuard'
+import { emptySign, headerRowsError } from '../utils/sign'
 import { checkTarget } from '../api/allowedTargets'
 import { listAllTaskGroups } from '../api/taskGroups'
 import { createTask, getNotifyConfig, getTask, previewCron, sendTestNotify, updateTask } from '../api/tasks'
@@ -75,10 +78,21 @@ watch(
   },
 )
 
-onMounted(async () => {
+// 和剛打開時比較，內容有變才問要不要離開
+const snapshot = () => JSON.stringify([form, sign.value, headerRows.value])
+let saved = snapshot()
+useLeaveGuard(() => snapshot() !== saved)
+
+const loadError = ref('')
+onMounted(() => {
   listAllTaskGroups().then((g) => (groups.value = g)).catch((e: Error) => ElMessage.error(e.message))
   getNotifyConfig().then((c) => (notifyConfig.value = c)).catch(() => {})
+  loadTask()
+})
+
+async function loadTask() {
   if (!props.id) return
+  loadError.value = ''
   try {
     const t = await getTask(props.id)
     original.value = t
@@ -103,51 +117,56 @@ onMounted(async () => {
     })
     if (t.sign_mode === 'custom') sign.value = { ...t.sign }
     headerRows.value = parseHeaderRows(t.headers)
+    await nextTick() // 等 type 的 watcher 跑完
+    saved = snapshot()
     loaded.value = true
   } catch (e) {
-    ElMessage.error((e as Error).message)
+    loadError.value = (e as Error).message || '載入失敗'
   }
-})
-
-// debounce 500ms 的即時檢查：endpoint 是否在允許清單、cron 的下 5 次
-function useDebounced<T>(source: () => T, fn: (v: T) => unknown) {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  watch(source, (v) => {
-    clearTimeout(timer)
-    timer = setTimeout(() => fn(v), 500)
-  })
 }
 
+// 停止輸入 500ms 後的即時檢查：endpoint 是否在允許清單、cron 的下 5 次
 const target = reactive<{ state: 'idle' | 'checking' | 'ok' | 'bad'; error: string }>({ state: 'idle', error: '' })
-useDebounced(
-  () => [form.type, form.endpoint.trim()] as const,
-  async ([type, endpoint]) => {
-    if (!endpoint) return (target.state = 'idle')
-    target.state = 'checking'
-    try {
-      const r = await checkTarget({ type, endpoint })
-      if (type !== form.type || endpoint !== form.endpoint.trim()) return // 回來時輸入已經變了
-      target.state = r.allowed ? 'ok' : 'bad'
-      target.error = r.error
-    } catch {
-      target.state = 'idle'
-    }
-  },
-)
+async function runCheck() {
+  const type = form.type
+  const endpoint = form.endpoint.trim()
+  if (!endpoint) return (target.state = 'idle')
+  target.state = 'checking'
+  try {
+    const r = await checkTarget({ type, endpoint })
+    if (type !== form.type || endpoint !== form.endpoint.trim()) return // 回來時輸入已經變了
+    target.state = r.allowed ? 'ok' : 'bad'
+    target.error = r.error
+  } catch {
+    target.state = 'idle'
+  }
+}
+useDebounced(() => [form.type, form.endpoint.trim()], runCheck, 500)
+// 去別的分頁加好允許目標再回來時重查
+const recheck = () => document.hidden || target.state !== 'bad' || runCheck()
+window.addEventListener('focus', recheck)
+document.addEventListener('visibilitychange', recheck)
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', recheck)
+  document.removeEventListener('visibilitychange', recheck)
+})
 watch(() => form.endpoint, () => form.endpoint.trim() && (target.state = 'checking'))
 
-const preview = reactive<{ next: number[]; error: string }>({ next: [], error: '' })
+// schedule = 這個結果是哪一段輸入的；和目前輸入不同代表還在算
+const preview = reactive<{ schedule: string; next: number[]; error: string }>({ schedule: '', next: [], error: '' })
+const previewReady = computed(() => preview.schedule === form.schedule.trim())
 useDebounced(
   () => form.schedule.trim(),
   async (schedule) => {
-    if (!schedule) return Object.assign(preview, { next: [], error: '' })
+    if (!schedule) return Object.assign(preview, { schedule, next: [], error: '' })
     try {
-      const r = await previewCron(schedule)
-      if (schedule === form.schedule.trim()) Object.assign(preview, { next: r.next, error: '' })
+      const { next } = await previewCron(schedule)
+      if (schedule === form.schedule.trim()) Object.assign(preview, { schedule, next, error: next.length ? '' : '這個排程永遠不會執行（例如 2 月 30 日）' })
     } catch (e) {
-      if (schedule === form.schedule.trim()) Object.assign(preview, { next: [], error: (e as Error).message })
+      if (schedule === form.schedule.trim()) Object.assign(preview, { schedule, next: [], error: (e as Error).message })
     }
   },
+  500,
 )
 const testing = ref(false)
 async function handleTestNotify() {
@@ -194,20 +213,27 @@ const rules: FormRules<TaskWriteDTO> = {
   ],
 }
 
-const hostHeader = computed(() => form.type === 'http' && hasHostHeader(headerRows.value.map((r) => r.key)))
+const headerError = computed(() => headerRowsError(headerRows.value, form.type === 'http'))
+const signRef = ref<InstanceType<typeof SignFields>>()
 
 async function handleSubmit() {
   if (!(await formRef.value?.validate().catch(() => false))) return
   const customSign = form.type === 'http' && form.sign_mode === 'custom'
-  if (hostHeader.value || (customSign && signHasHostHeader(sign.value))) return ElMessage.error(HOST_HEADER_ERROR)
+  const invalid = headerError.value || (customSign && signRef.value?.error)
+  if (invalid) return ElMessage.error(invalid)
   const headers = Object.fromEntries(headerRows.value.filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value]))
-  const payload = { ...form, headers: JSON.stringify(headers), sign: customSign ? sign.value : undefined }
+  const payload: TaskWriteDTO = { ...form, headers: JSON.stringify(headers), sign: customSign ? sign.value : undefined }
+  if (original.value) {
+    payload.updated_at = original.value.updated_at
+    if (form.status === original.value.status) payload.status = undefined // 沒動狀態就不送，維持現況
+  }
   // rpc 不簽名
   if (form.type !== 'http') payload.sign_mode = 'none'
   saving.value = true
   try {
     const t = props.id ? await updateTask(props.id, payload) : await createTask(payload)
     ElMessage.success(props.id ? '任務已更新' : '任務已建立')
+    saved = snapshot()
     router.replace(`/tasks/${t.id ?? props.id}`) // 取代表單那一頁，詳情按「返回」才不會又回到表單
   } catch (err) {
     ElMessage.error((err as Error).message || '儲存失敗')
@@ -238,6 +264,7 @@ const title = computed(() => (original.value ? `編輯任務：${original.value.
       </div>
     </div>
 
+    <LoadError v-if="loadError" :message="loadError" back="/tasks" back-label="回任務列表" @retry="loadTask" />
     <el-form v-if="loaded" ref="formRef" :model="form" :rules="rules" label-width="110px" class="form" @submit.prevent="handleSubmit">
       <el-card header="基本">
         <el-form-item label="名稱" prop="name"><el-input v-model="form.name" maxlength="100" /></el-form-item>
@@ -263,7 +290,11 @@ const title = computed(() => (original.value ? `編輯任務：${original.value.
             <span v-if="target.state === 'checking'">檢查中…</span>
             <span v-else-if="target.state === 'ok'" class="chip ok">✓ 在允許清單上</span>
             <span v-else-if="target.state === 'bad'" class="chip bad">✕ 不允許：{{ target.error || '不在允許清單上' }}</span>
-            <span v-else>只能填 <router-link to="/settings/targets" target="_blank">允許目標</router-link> 清單上的主機。</span>
+            <template v-if="target.state === 'bad' && target.error.includes('允許')">
+              <router-link v-if="auth.isAdmin" to="/settings/targets" target="_blank">去加入允許目標</router-link>
+              <span v-else>請管理員到「設定 → 允許目標」加入</span>（加好後回到這頁會自動重新檢查）
+            </template>
+            <span v-if="target.state === 'idle'">只能填 <router-link to="/settings/targets" target="_blank">允許目標</router-link> 清單上的主機。</span>
           </div>
         </el-form-item>
         <el-form-item label="Method" prop="method">
@@ -282,7 +313,7 @@ const title = computed(() => (original.value ? `編輯任務：${original.value.
             <IconButton :icon="Delete" label="移除這個 Header" @click="headerRows.splice(index, 1)" />
           </div>
           <el-button :icon="Plus" @click="headerRows.push({ key: '', value: '' })">新增 Header</el-button>
-          <div v-if="hostHeader" class="field-hint" style="width: 100%" role="alert"><span class="chip bad">{{ HOST_HEADER_ERROR }}</span></div>
+          <div v-if="headerError" class="field-hint" style="width: 100%" role="alert"><span class="chip bad">{{ headerError }}</span></div>
           <div v-if="id" class="field-hint">已存的值會顯示成 ******（不會傳到瀏覽器），不改就沿用原本的值；目標換了主機、埠號或協定時要重新填。</div>
         </el-form-item>
       </el-card>
@@ -296,18 +327,19 @@ const title = computed(() => (original.value ? `編輯任務：${original.value.
           </el-radio-group>
           <div v-if="form.sign_mode === 'group'" class="field-hint" style="width: 100%">{{ groupSignHint }}</div>
         </el-form-item>
-        <SignFields v-if="form.sign_mode === 'custom'" v-model="sign" :method="form.method" :endpoint="form.endpoint" :payload="form.payload" />
+        <SignFields v-if="form.sign_mode === 'custom'" ref="signRef" v-model="sign" :method="form.method" :endpoint="form.endpoint" :payload="form.payload" />
       </el-card>
 
       <el-card header="排程">
-        <el-form-item label="排程 (cron)" prop="schedule"><CronInput v-model="form.schedule" />
+        <el-form-item label="排程 (cron)" prop="schedule"><CronInput v-model="form.schedule" :valid="previewReady && preview.next.length > 0" />
           <div v-if="auth.user?.timezone" class="field-hint" style="width: 100%">
             排程以 {{ zoneLabel(auth.user.timezone) }} 時間計算；要用別的時區，在前面加 <code>CRON_TZ=Asia/Tokyo </code>
             <template v-if="browserZone !== auth.user.timezone">。畫面上的時間是你電腦的時區（{{ browserZone }}）</template>
           </div>
         </el-form-item>
         <el-form-item label="接下來 5 次">
-          <ol v-if="preview.next.length" class="next">
+          <span v-if="!previewReady" class="muted">計算中…</span>
+          <ol v-else-if="preview.next.length" class="next">
             <li v-for="t in preview.next" :key="t" class="mono num">{{ formatTime(t) }}</li>
           </ol>
           <span v-else-if="preview.error" class="chip bad">{{ preview.error }}</span>

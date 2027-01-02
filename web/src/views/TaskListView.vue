@@ -16,11 +16,14 @@ import { deleteTask, listTasks, updateTaskStatus } from '../api/tasks'
 import { useRunsStore } from '../stores/runs'
 import { useAutoRefresh } from '../composables/useAutoRefresh'
 import { usePagedList } from '../composables/usePagedList'
+import { useDebounced } from '../composables/useDebounced'
+import { useAuthStore } from '../stores/auth'
 import type { SortField, SortOrder, Status, Task } from '../types'
 
 const router = useRouter()
 const route = useRoute()
 const runs = useRunsStore()
+const auth = useAuthStore()
 const panel = ref<InstanceType<typeof TaskGroupPanel>>()
 const statusUpdatingIds = ref(new Set<string>())
 
@@ -34,9 +37,11 @@ function setFilter(key: 'group' | 'status' | 'type' | 'name', value: string | nu
   router.replace({ query })
 }
 const group = computed({ get: () => filters.value.group, set: (v: string) => setFilter('group', v) })
-// 名稱用本地輸入、按 Enter / 失焦再寫進 URL，避免每打一個字就查一次
+// 名稱用本地輸入，停止打字才寫進 URL。不能等失焦才查：列表會在點擊的當下重新整理，把那一下點擊吃掉
 const nameInput = ref(q('name'))
-watch(() => q('name'), (v) => (nameInput.value = v))
+watch(() => q('name'), (v) => v !== nameInput.value.trim() && (nameInput.value = v))
+useDebounced(() => nameInput.value.trim(), (v) => v !== q('name') && setFilter('name', v), 300)
+const hasFilter = computed(() => Object.values(filters.value).some(Boolean))
 
 const sort = reactive<{ sort_field: SortField | ''; sort_order: SortOrder }>({ sort_field: '', sort_order: 'asc' })
 
@@ -89,28 +94,32 @@ const table = ref<TableInstance>()
 const selectedIds = ref(new Set<string>())
 // 以畫面上的列為準：勾選後被單獨刪掉或刷新時移到別頁的不算
 const selectedTasks = computed(() => tasks.value.filter((t) => selectedIds.value.has(t.id)))
-const deleting = ref(false)
+const bulkBusy = ref(false)
 const clearSelection = () => table.value?.clearSelection()
 watch([() => route.query, page], clearSelection)
+
+// 逐筆呼叫既有的 API：每筆照樣發通知，單筆失敗不影響其他筆
+async function runBulk(verb: string, targets: Task[], fn: (t: Task) => Promise<unknown>) {
+  bulkBusy.value = true
+  const failed: string[] = []
+  for (const t of targets) {
+    await fn(t).catch((e: Error) => failed.push(`${t.name}（${e.message}）`))
+  }
+  bulkBusy.value = false
+  clearSelection()
+  if (failed.length) ElMessage.error({ message: `已${verb} ${targets.length - failed.length} 個，失敗：${failed.join('、')}`, duration: 8000 })
+  else ElMessage.success(`已${verb} ${targets.length} 個任務`)
+  load()
+  panel.value?.reload()
+}
+
+const selectedWith = (status: Status) => selectedTasks.value.filter((t) => t.status === status)
 
 function handleBulkDelete() {
   const targets = [...selectedTasks.value]
   const names = targets.slice(0, 10).map((t) => t.name).join('、') + (targets.length > 10 ? '…' : '')
   const enabled = targets.filter((t) => t.status === 'enabled').length
-  return confirmRun(`確定刪除 ${targets.length} 個任務（其中 ${enabled} 個啟用中）：${names}？執行紀錄也會一起刪除。`, '刪除任務', async () => {
-    deleting.value = true
-    // 逐筆呼叫既有的刪除 API：每筆照樣發通知，單筆失敗不影響其他筆
-    const failed: string[] = []
-    for (const t of targets) {
-      await deleteTask(t.id).catch((e: Error) => failed.push(`${t.name}（${e.message}）`))
-    }
-    deleting.value = false
-    clearSelection()
-    if (failed.length) ElMessage.error(`已刪除 ${targets.length - failed.length} 個，失敗：${failed.join('、')}`)
-    else ElMessage.success(`已刪除 ${targets.length} 個任務`)
-    load()
-    panel.value?.reload()
-  }, '刪除任務失敗')
+  return confirmRun(`確定刪除 ${targets.length} 個任務（其中 ${enabled} 個啟用中）：${names}？執行紀錄也會一起刪除。`, '刪除任務', () => runBulk('刪除', targets, (t) => deleteTask(t.id)), '刪除任務失敗')
 }
 
 async function handleStatusChange(task: Task, status: Status) {
@@ -140,7 +149,11 @@ function newTask() {
       </div>
       <div class="toolbar">
         <IconButton :icon="Refresh" label="重新整理" :loading="loading" @click="() => load()" />
-        <el-button v-if="selectedTasks.length" type="danger" plain :icon="Delete" :loading="deleting" @click="handleBulkDelete">刪除所選（{{ selectedTasks.length }}）</el-button>
+        <template v-if="selectedTasks.length">
+          <el-button v-if="selectedWith('disabled').length" :loading="bulkBusy" @click="runBulk('啟用', selectedWith('disabled'), (t) => updateTaskStatus(t.id, 'enabled'))">啟用所選（{{ selectedWith('disabled').length }}）</el-button>
+          <el-button v-if="selectedWith('enabled').length" :loading="bulkBusy" @click="runBulk('停用', selectedWith('enabled'), (t) => updateTaskStatus(t.id, 'disabled'))">停用所選（{{ selectedWith('enabled').length }}）</el-button>
+          <el-button type="danger" plain :icon="Delete" :loading="bulkBusy" @click="handleBulkDelete">刪除所選（{{ selectedTasks.length }}）</el-button>
+        </template>
         <el-button type="primary" :icon="Plus" @click="newTask">新增任務</el-button>
       </div>
     </div>
@@ -156,8 +169,6 @@ function newTask() {
             aria-label="名稱篩選"
             clearable
             style="width: 170px"
-            @change="setFilter('name', nameInput.trim())"
-            @clear="setFilter('name', '')"
           />
           <el-select :model-value="filters.status" placeholder="狀態" aria-label="狀態篩選" clearable style="width: 110px" @change="(v: string) => setFilter('status', v)">
             <el-option label="啟用" value="enabled" />
@@ -171,6 +182,22 @@ function newTask() {
 
         <div>
           <el-table ref="table" v-loading="loading" :data="tasks" row-key="id" style="width: 100%" :row-class-name="rowClassName" @sort-change="handleSortChange" @selection-change="(v: Task[]) => (selectedIds = new Set(v.map((t) => t.id)))">
+            <template #empty>
+              <div v-if="!loading" class="empty">
+                <template v-if="hasFilter">
+                  <p>沒有符合篩選條件的任務</p>
+                  <el-button @click="router.replace({ query: {} })">清除篩選</el-button>
+                </template>
+                <template v-else>
+                  <p>
+                    還沒有任務。任務只能連到「允許目標」清單上的主機，
+                    <template v-if="auth.isAdmin">請先到 <router-link to="/settings/targets">設定 → 允許目標</router-link> 加入要連的主機。</template>
+                    <template v-else>要連的主機不在 <router-link to="/settings/targets">清單</router-link> 上時，請管理員加入。</template>
+                  </p>
+                  <el-button type="primary" :icon="Plus" @click="newTask">新增任務</el-button>
+                </template>
+              </div>
+            </template>
             <el-table-column type="selection" width="42" reserve-selection />
             <el-table-column prop="name" label="名稱" sortable="custom" min-width="170">
               <template #default="{ row }">
@@ -233,6 +260,10 @@ function newTask() {
   flex-wrap: wrap;
   gap: 4px;
   margin-top: 2px;
+}
+.empty {
+  padding: 24px 0;
+  line-height: 1.7;
 }
 .row-actions {
   display: flex;

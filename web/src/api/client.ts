@@ -43,6 +43,7 @@ const TAG_MESSAGES: Record<string, (param: string) => string> = {
   oneof: (p) => `必須是 ${p.split(' ').join('/')} 其中之一`,
   json: () => '必須是合法的 JSON',
   cron: () => '不是合法的 cron 表達式',
+  cron_runs: () => '永遠不會執行（例如 2 月 30 日）',
   status_codes: () => '格式須如 200,201,2xx',
   rpc_method_format: () => '格式須為 package.Service/MethodName',
 }

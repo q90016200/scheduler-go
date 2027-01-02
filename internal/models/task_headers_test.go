@@ -2,7 +2,6 @@ package models
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 )
@@ -36,10 +35,29 @@ func TestRestoreHeaders(t *testing.T) {
 	if m["Authorization"] != "Bearer secret" || m["X-B"] != "2" || len(m) != 2 {
 		t.Fatalf("沿用舊值錯誤：%v", m) // X-A 被使用者刪掉了，不能留著
 	}
-	if _, err := RestoreHeaders(`{"New":"******"}`, old); !errors.Is(err, ErrMaskedHeader) {
+	if _, err := RestoreHeaders(`{"New":"******"}`, old); err == nil {
 		t.Fatalf("沒有舊值應該回錯：%v", err)
 	}
-	if _, err := RestoreHeaders(`{"A":"******"}`, ""); !errors.Is(err, ErrMaskedHeader) {
+	if _, err := RestoreHeaders(`{"A":"******"}`, ""); err == nil {
 		t.Fatalf("新建任務不能用遮罩值：%v", err)
+	}
+}
+
+// 送不出去的 header 存檔時就要擋，不能等執行才失敗
+func TestCheckHeaders(t *testing.T) {
+	for _, c := range []struct {
+		typ, k, v string
+		ok        bool
+	}{
+		{"http", "X-Token", "值 ok", true}, {"http", "X Bad", "1", false}, {"http", "名", "1", false}, {"http", "", "1", false},
+		{"http", "X-A", "a\nb", false},
+		{"rpc", "X-Token", "abc", true}, {"rpc", "x!a", "1", false}, {"rpc", "x-a", "值", false}, {"rpc", "x-a-bin", "值", true}, {"rpc", "", "1", false},
+	} {
+		if err := CheckHeaders(c.typ, map[string]string{c.k: c.v}); (err == nil) != c.ok {
+			t.Errorf("%s %q=%q：%v", c.typ, c.k, c.v, err)
+		}
+	}
+	if CheckHeaders("http", map[string]string{"X-A": "1", "x-a": "2"}) == nil {
+		t.Error("大小寫不同的重複名稱應該回錯")
 	}
 }

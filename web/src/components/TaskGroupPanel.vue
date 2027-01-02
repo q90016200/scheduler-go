@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import StatusSwitch from './StatusSwitch.vue'
 import SignFields from './SignFields.vue'
-import { emptySign, HOST_HEADER_ERROR, signHasHostHeader } from '../utils/sign'
+import { emptySign } from '../utils/sign'
 import { useAuthStore } from '../stores/auth'
 import { createTaskGroup, deleteTaskGroup, listAllTaskGroups, updateTaskGroup, updateTaskGroupStatus } from '../api/taskGroups'
 import { listTasks } from '../api/tasks'
@@ -45,9 +45,10 @@ const dlg = reactive({ visible: false, editing: undefined as TaskGroup | undefin
 function openDialog(g?: TaskGroup) {
   Object.assign(dlg, { visible: true, editing: g, name: g?.name ?? '', description: g?.description ?? '', sign: g?.sign?.secret ? { ...g.sign } : emptySign() })
 }
+const signRef = ref<InstanceType<typeof SignFields>>()
 async function saveDialog() {
   if (!dlg.name.trim()) return
-  if (auth.isAdmin && signHasHostHeader(dlg.sign)) return ElMessage.error(HOST_HEADER_ERROR)
+  if (signRef.value?.error) return ElMessage.error(signRef.value.error)
   busy.value = true
   try {
     // 只有管理員送 sign；一直沒密鑰的群組不送，避免無謂的安全通知
@@ -55,7 +56,7 @@ async function saveDialog() {
     const base = { name: dlg.name.trim(), description: dlg.description, sign: touched ? dlg.sign : undefined }
     if (dlg.editing) {
       // 不送 status：後端收到 disabled 會再停用一次底下的任務，改名不該動到它們
-      await updateTaskGroup(dlg.editing.id, base)
+      await updateTaskGroup(dlg.editing.id, { ...base, updated_at: dlg.editing.updated_at })
       ElMessage.success('群組已更新')
     } else {
       const g = await createTaskGroup({ ...base, status: 'enabled' })
@@ -82,7 +83,9 @@ async function handleStatus(g: TaskGroup, status: Status) {
       }
     }
     await updateTaskGroupStatus(g.id, status)
-    ElMessage.success('狀態已更新')
+    const off = status === 'enabled' ? (await listTasks({ group_id: g.id, status: 'disabled', limit: 1 })).total : 0
+    if (off > 0) ElMessage.warning({ message: `群組已啟用，但底下 ${off} 個任務仍是停用。要恢復請在列表勾選後按「啟用所選」`, duration: 8000 })
+    else ElMessage.success('狀態已更新')
     await reload()
     emit('changed')
   } catch (err) {
@@ -145,6 +148,7 @@ async function handleDelete(g: TaskGroup) {
     <div v-if="current()" class="ops">
       <div class="ops-title">群組「{{ current()!.name }}」</div>
       <StatusSwitch :model-value="current()!.status" :loading="busy" @change="(v: Status) => handleStatus(current()!, v)" />
+      <span v-if="current()!.status === 'disabled'" class="ops-title">停用群組只停用當時底下的任務；之後單獨啟用的任務仍會照排程執行</span>
       <div class="toolbar">
         <el-button size="small" :icon="Edit" @click="openDialog(current())">編輯</el-button>
         <el-button size="small" type="danger" plain :icon="Delete" @click="handleDelete(current()!)">刪除</el-button>
@@ -157,7 +161,7 @@ async function handleDelete(g: TaskGroup) {
         <el-form-item label="描述"><el-input v-model="dlg.description" type="textarea" /></el-form-item>
         <template v-if="auth.isAdmin">
           <p class="ops-title">簽名（群組內選「跟群組」的 HTTP 任務都用這組；密鑰留空 = 不簽名）</p>
-          <SignFields v-model="dlg.sign" />
+          <SignFields ref="signRef" v-model="dlg.sign" />
         </template>
       </el-form>
       <template #footer>

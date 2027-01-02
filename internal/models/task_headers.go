@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 // HeaderMask API 回應裡 headers 的值一律換成這個（多半是 token）。
@@ -32,9 +34,6 @@ func MaskHeaders(headers string) string {
 	return string(out)
 }
 
-// ErrMaskedHeader headers 裡有 HeaderMask 但沒有舊值可以沿用
-var ErrMaskedHeader = errors.New("masked header")
-
 // RestoreHeaders 把 input 裡值為 HeaderMask 的 header 換回 old 的值。old 為空（新建任務）或沒有這個 key 時回錯
 func RestoreHeaders(input, old string) (string, error) {
 	var in map[string]string
@@ -54,7 +53,7 @@ func RestoreHeaders(input, old string) (string, error) {
 		}
 		pv, ok := prev[k]
 		if !ok {
-			return "", fmt.Errorf("%w：header %q 的值不能是 %s，請填入實際的值", ErrMaskedHeader, k, HeaderMask)
+			return "", fmt.Errorf("header %q 的值不能是 %s，請填入實際的值", k, HeaderMask)
 		}
 		in[k] = pv
 		changed = true
@@ -64,6 +63,30 @@ func RestoreHeaders(input, old string) (string, error) {
 	}
 	out, _ := json.Marshal(in)
 	return string(out), nil
+}
+
+// CheckHeaders 送不出去的 header 存檔時就擋，不要等執行才失敗。http 依標準；gRPC metadata 的名稱與值限制更嚴
+func CheckHeaders(taskType string, headers map[string]string) error {
+	seen := map[string]bool{}
+	for k, v := range headers {
+		lower := strings.ToLower(k)
+		if seen[lower] { // 大小寫不同仍是同一個 header，只會送出其中一個
+			return fmt.Errorf("header %q 重複了（大小寫視為相同）", k)
+		}
+		seen[lower] = true
+		nameOK, valueOK := httpguts.ValidHeaderFieldName(k), httpguts.ValidHeaderFieldValue(v)
+		if taskType == "rpc" {
+			nameOK = k != "" && strings.Trim(lower, "abcdefghijklmnopqrstuvwxyz0123456789-_.") == ""
+			valueOK = strings.HasSuffix(lower, "-bin") || !strings.ContainsFunc(v, func(r rune) bool { return r < ' ' || r > '~' })
+		}
+		if !nameOK {
+			return fmt.Errorf("header 名稱 %q 不合法：只能用英文、數字和 - _ 等符號，不能有空白或中文", k)
+		}
+		if !valueOK {
+			return fmt.Errorf("header %q 的值不合法：不能有換行等控制字元（RPC 只能用英文、數字和符號）", k)
+		}
+	}
+	return nil
 }
 
 // CheckHostHeader http 任務不能自訂 Host：它會改變實際送達的網站，但允許清單與 sameTarget 只看網址，

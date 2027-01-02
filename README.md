@@ -17,7 +17,7 @@
 
 - HTTP（`GET`／`POST`／`PUT`／`DELETE`／`PATCH`）與 gRPC（server reflection，不用產生 stub）任務
 - 失敗重試、逾時、自訂成功狀態碼、立即執行（可重複、可取消）
-- 任務群組、批量刪除、HMAC 請求簽名
+- 任務群組、批量啟用/停用/刪除、HMAC 請求簽名
 - 連續失敗／恢復的 Telegram 通知、安全事件通知
 - 強制兩步驟驗證、passkey、邀請制帳號、允許目標清單、來源 IP 白名單
 - VM 部署另有每日比對：資料庫被偷改時通知
@@ -27,7 +27,7 @@
 **總覽**
 ![總覽](docs/images/dashboard.png)
 
-**任務**（上方群組、勾選後可批量刪除）
+**任務**（上方群組、勾選後可批量啟用、停用、刪除）
 ![任務列表](docs/images/tasks.png)
 
 <details>
@@ -104,7 +104,7 @@
 | 導覽 | 路徑 | 說明 |
 |---|---|---|
 | 總覽 | `/dashboard` | 全站儀表板（首頁） |
-| 任務 | `/tasks` | 清單，上方是群組篩選（群組的新增/編輯/刪除也在這裡）；每列有執行、編輯、刪除三顆按鈕，勾選後可「刪除所選」（限目前這頁）；篩選條件會同步到網址。新增/編輯是整頁表單 `/tasks/new`、`/tasks/:id/edit`（即時檢查 endpoint 是否在允許清單、預覽未來 5 次執行時間）。詳情 `/tasks/:id`（概覽）與 `/tasks/:id/logs`（該任務的執行紀錄） |
+| 任務 | `/tasks` | 清單，上方是群組篩選（群組的新增/編輯/刪除也在這裡）；每列有執行、編輯、刪除三顆按鈕，勾選後可「啟用所選」「停用所選」「刪除所選」（限目前這頁）；篩選條件會同步到網址。新增/編輯是整頁表單 `/tasks/new`、`/tasks/:id/edit`（即時檢查 endpoint 是否在允許清單、預覽未來 5 次執行時間）。詳情 `/tasks/:id`（概覽）與 `/tasks/:id/logs`（該任務的執行紀錄） |
 | 執行紀錄 | `/executions` | 預設只看每次觸發的最終結果，展開可看全部重試嘗試，點開看完整輸出 |
 | 設定 | `/settings/…` | `users` 使用者與邀請（管理員）、`targets` 允許目標、`notify` 通知、`account` 帳號（改密碼、備用碼、換手機、passkey） |
 
@@ -363,11 +363,13 @@ sudo systemctl disable --now schedule-go-audit.timer               # 關掉（�
 - `PATCH /:id/status`（body 僅需 `{"status": "enabled"|"disabled"}`，只切換啟用狀態）
 - `POST /cron/preview`（body `{schedule}`，回 `{next: [...]}` 未來 5 次執行時間；表達式錯誤回 400；任務表單的排程預覽用）
 - `POST /:id/run`（立即執行，不受排程狀態影響；非同步，立刻回傳 `batch_id`）。body 可選 `{"repeat": 1-1000, "interval_ms": 100-60000}`，預設執行 1 次（每批可重複 1 到 1000 次）；同一任務同時只允許一批（重複觸發回 409），全站同時最多 10 批（超過回 429）。`GET /runs/active` 列出全站進行中的立即執行批次（任何登入者可看，`/executions` 頁頂端也會顯示）；立即執行不會與排程互斥，排程時間到會同時執行。中途某次失敗不會中斷剩下的次數；手動觸發不計入連續失敗門檻，不會誤發通知。
-- `GET /:id/run/:batch_id`（查詢立即執行批次進度：回 `{batch_id, running, completed, logs}`，`logs` 只含最新 100 筆；`running` 為 `false` 時 `logs` 保證已完整；不存在的 batch_id 回 `running=false`、`logs=[]`）
+- `GET /:id/run/:batch_id`（查詢立即執行批次進度：回 `{batch_id, running, completed, failed, logs}`，`failed` 是其中失敗的次數，`logs` 只含最新 100 筆；`running` 為 `false` 時 `logs` 保證已完整；不存在的 batch_id 回 `running=false`、`logs=[]`）
 - `DELETE /:id/run`（取消該任務進行中的批次，立刻中斷正在進行的呼叫與剩餘重試；中斷的那筆記為失敗、錯誤訊息帶 `context canceled`；沒有進行中的批次回 404）
 - `GET /:id/stats`（近 30 天成功率 `success_rate_30d`、平均耗時 `avg_duration_ms_30d`（沒有毫秒耗時資料時為 `null`）、最近 10 次失敗數 `recent_fail_count`；只採計排程觸發的最終結果，即時 SQL 聚合）
 - `created_by`/`updated_by` 由伺服器依登入者填使用者名稱（請求帶的 `user_id` 會被忽略）。使用者名稱是登入帳號，建立後不能改（`PUT /api/users/:id` 帶的 `user_name` 會被忽略）。任務名稱最多 100 字、群組名稱最多 50 字。HTTP 任務的回應本文超過 10 MiB 記為失敗且不重試。
-- 建立/更新時 `type` 限定 `http`/`rpc`、`schedule` 必須是合法的標準 cron 表達式，兩者驗證失敗會在寫入資料庫前被擋下（回 400），不會留下無法排程的孤兒資料。
+- 建立/更新時 `type` 限定 `http`/`rpc`、`schedule` 必須是合法的標準 cron 表達式，兩者驗證失敗會在寫入資料庫前被擋下（回 400），不會留下無法排程的孤兒資料。永遠不會執行的排程（如 2 月 30 日）也回 400。
+- 修改任務或群組時可帶 `updated_at`（打開編輯當下讀到的值）：期間被別人改過就回 409、不儲存；省略代表不檢查。畫面上的編輯都會帶。
+- 目標不在允許清單上的任務不能啟用（回 400）；停用不受限。群組名稱不能重複（回 400）。
 - 任務新增以下欄位（皆選填，有預設值）：
   - `retry_count`（0-5，失敗時額外重試次數）、`retry_delay_ms`（0-30000，每次重試間隔毫秒，固定值不做指數退避）
   - `timeout_seconds`（1-120，單次 HTTP/RPC 呼叫逾時秒數，預設 10）

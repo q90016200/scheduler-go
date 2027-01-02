@@ -3,7 +3,7 @@
 import { computed, ref, watch } from 'vue'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import IconButton from './IconButton.vue'
-import { hasHostHeader, HOST_HEADER_ERROR } from '../utils/sign'
+import { headerRowsError } from '../utils/sign'
 import type { SignConfig } from '../types'
 
 const model = defineModel<SignConfig>({ required: true })
@@ -22,6 +22,10 @@ watch(
   () => (model.value.headers = JSON.stringify(Object.fromEntries(rows.value.filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value])))),
   { deep: true },
 )
+
+// 沒填密鑰 = 不簽名，header 有問題也沒關係。父層儲存前要看 error
+const error = computed(() => (model.value.secret ? headerRowsError(rows.value) : ''))
+defineExpose({ error })
 
 const presets = [
   { label: '時間+內容', template: '{{timestamp}}.{{body}}' },
@@ -84,7 +88,7 @@ const example = computed(() => {
         <IconButton :icon="Delete" label="移除這個簽名 Header" @click="rows.splice(i, 1)" />
       </div>
       <el-button :icon="Plus" @click="rows.push({ key: '', value: '' })">新增</el-button>
-      <div v-if="hasHostHeader(rows.map((r) => r.key))" class="field-hint" style="width: 100%" role="alert"><span class="chip bad">{{ HOST_HEADER_ERROR }}</span></div>
+      <div v-if="error" class="field-hint" style="width: 100%" role="alert"><span class="chip bad">{{ error }}</span></div>
       <div class="field-hint">值裡用 <span v-pre>{{signature}}</span> 代表算出來的簽名。</div>
     </el-form-item>
   </div>
