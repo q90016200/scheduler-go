@@ -1,65 +1,17 @@
 package router
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/pquerna/otp/totp"
-	"github.com/q90016200/scheduler-go/config"
 	"github.com/q90016200/scheduler-go/internal/app"
 	"github.com/q90016200/scheduler-go/internal/models"
 	"github.com/q90016200/scheduler-go/internal/scheduler"
-	"github.com/q90016200/scheduler-go/internal/testpg"
-	applog "github.com/q90016200/scheduler-go/pkg/logger"
-	"github.com/sirupsen/logrus"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
-
-const testPW = "Abcdef123456!"
-
-// client 一個瀏覽器：記住 session cookie
-type client struct {
-	t      *testing.T
-	h      http.Handler
-	cookie string
-}
-
-// do 送請求、檢查狀態碼，回傳 data
-func (c *client) do(method, path, body string, want int) map[string]any {
-	c.t.Helper()
-	req := httptest.NewRequest(method, "/api"+path, strings.NewReader(body))
-	if c.cookie != "" {
-		req.AddCookie(&http.Cookie{Name: "session", Value: c.cookie})
-	}
-	w := httptest.NewRecorder()
-	c.h.ServeHTTP(w, req)
-	for _, ck := range w.Result().Cookies() {
-		if ck.Name == "session" {
-			c.cookie = ck.Value
-			if !ck.HttpOnly || ck.SameSite != http.SameSiteLaxMode {
-				c.t.Errorf("cookie 屬性不對：%+v", ck)
-			}
-		}
-	}
-	if w.Code != want {
-		c.t.Fatalf("%s %s：得到 %d，要 %d：%s", method, path, w.Code, want, w.Body)
-	}
-	var env struct {
-		Data json.RawMessage `json:"data"`
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &env)
-	var data map[string]any
-	_ = json.Unmarshal(env.Data, &data) // 陣列就是 nil，用不到
-	return data
-}
 
 func (c *client) login(pw string, want int) map[string]any {
 	c.t.Helper()
@@ -74,20 +26,7 @@ func code(secret string, step int) string {
 
 // 登入、2FA、邀請、權限走真的路由與 PostgreSQL。步驟有先後，所以是一條龍
 func TestAuthFlow(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	oldCfg, oldLog := config.AppConfig, applog.Log
-	t.Cleanup(func() { config.AppConfig, applog.Log = oldCfg, oldLog })
-	config.AppConfig = config.Config{AppSecret: "0123456789abcdef0123456789abcdef", SessionMaxAgeSeconds: 3600}
-	applog.Log = logrus.New()
-	applog.Log.SetOutput(io.Discard)
-	db, err := gorm.Open(postgres.Open(testpg.DSN(t)), &gorm.Config{TranslateError: true, Logger: logger.Discard})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&models.User{}, &models.Session{}, &models.UserTOTP{}, &models.RecoveryCode{}, &models.AllowedTarget{},
-		&models.UserInvite{}, &models.Passkey{}, &models.Task{}, &models.TaskGroup{}, &models.TaskExecutionLog{}); err != nil {
-		t.Fatal(err)
-	}
+	db := flowDB(t)
 	// newApp 重建服務等於清空記憶體裡的失敗次數
 	newApp := func() (*app.AppServices, http.Handler) {
 		s := app.NewAppServices(db, scheduler.NewCronScheduler(db))
